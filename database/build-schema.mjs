@@ -9,6 +9,7 @@ const sources = [
   ['Recursos Humanos escalable', 'supabase/sql-editor/17_rrhh_escalable.sql'],
   ['Ordenes de compra', 'database/migrations/20260903-ordenes-compra.sql'],
   ['API propia y permisos finales', 'database/postlude.sql'],
+  ['TH G-Marketing', 'database/migrations/20261203-g-marketing.sql'],
 ]
 
 const sections = []

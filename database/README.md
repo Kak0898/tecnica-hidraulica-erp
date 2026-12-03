@@ -59,6 +59,23 @@ El SQL integral es destructivo para las tablas del ERP y debe utilizarse sobre u
 
 ## Actualizar una instalación con datos
 
+Para habilitar **Comercial → TH G-Marketing** en una instalación existente, aplica
+la migración incremental con el propietario de la base y despliega la versión de
+la intranet que incluye el módulo:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database/migrations/20261203-g-marketing.sql
+```
+
+Los administradores tienen acceso al módulo y pueden conceder acceso operativo
+desde **Usuarios y permisos**. La revisión de borradores queda reservada a los
+administradores. El registro de prospectos y licitaciones admite carga manual.
+Si se configura `MERCADO_PUBLICO_TICKET` en el servidor, el formulario de
+licitaciones también permite precargar datos públicos por identificador para
+que el operador revise y complete la ficha antes de guardarla. Marcar un
+prospecto como contactado crea las tareas internas de los días 3, 7 y 15 en
+`America/Santiago`. El módulo no está conectado a proveedores de envío.
+
 Las migraciones incrementales no borran cotizaciones, personas ni comprobantes. Para habilitar reglas personales de vendedores, recálculo e importación de cotizaciones con folios repetidos:
 
 ```bash

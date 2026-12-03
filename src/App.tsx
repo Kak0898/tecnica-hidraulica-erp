@@ -18,6 +18,7 @@ const Clientes = lazy(() => import('./pages/Clientes').then((module) => ({ defau
 const OrdenesTrabajo = lazy(() => import('./pages/OrdenesTrabajo').then((module) => ({ default: module.OrdenesTrabajo })))
 const OrdenesCompra = lazy(() => import('./pages/OrdenesCompra').then((module) => ({ default: module.OrdenesCompra })))
 const CRM = lazy(() => import('./pages/CRM').then((module) => ({ default: module.CRM })))
+const GMarketing = lazy(() => import('./pages/GMarketing').then((module) => ({ default: module.GMarketing })))
 const WhatsApp = lazy(() => import('./pages/WhatsApp').then((module) => ({ default: module.WhatsApp })))
 const IATecnica = lazy(() => import('./pages/IATecnica').then((module) => ({ default: module.IATecnica })))
 const PersonasPagos = lazy(() => import('./pages/PersonasPagos').then((module) => ({ default: module.PersonasPagos })))
@@ -135,6 +136,7 @@ export default function App(){
   {page==='publicaciones-productos' && <PublicacionesProductos/>}
   {page==='ordenes' && <OrdenesTrabajo/>}
   {page==='crm' && <CRM/>}
+  {page==='g-marketing' && <GMarketing key={activeEmpresa.id}/>}
   {page==='whatsapp' && <WhatsApp/>}
   {page==='ia' && <IATecnica/>}
   {page==='rrhh-personas' && <RrhhPersonas/>}

@@ -28,13 +28,15 @@ async function asUser(userId, callback) {
 try {
   const schema = await readFile(path.join(root, 'database/postgresql.sql'), 'utf8')
   await database.exec(schema)
+  const marketingMigration = await readFile(path.join(root, 'database/migrations/20261203-g-marketing.sql'), 'utf8')
+  await database.exec(marketingMigration)
   const commissionImportMigration = await readFile(path.join(root, 'database/migrations/20260729-comisiones-personales-importacion-cotizaciones.sql'), 'utf8')
   await database.exec(commissionImportMigration)
 
   const tables = await database.query(
     `select count(*)::int as count from information_schema.tables where table_schema = 'public'`,
   )
-  assert.equal(tables.rows[0]?.count, 47, 'El esquema debe crear las 47 tablas públicas esperadas.')
+  assert.equal(tables.rows[0]?.count, 51, 'El esquema debe crear las 51 tablas públicas esperadas.')
 
   // La conexión privada de la API puede preparar cuentas y consultar membresías.
   // Cada petición de usuario cambia después al rol `authenticated`, donde RLS
@@ -119,7 +121,87 @@ try {
        (select count(*)::int from public.clientes where razon_social = 'Cliente creado desde cotización') as quote_clients`,
   )
   assert.deepEqual(counts.rows[0], { machines: 2, spare_parts: 1, epp_items: 1, quotes: 2, repeated_quote_numbers: 2, quote_clients: 1 })
-  console.log('PostgreSQL smoke test correcto: esquema, cotizaciones, importación y aislamiento multiempresa.')
+
+  const insertProspect = `insert into public.gm_prospectos
+    (empresa_id, razon_social, sitio_web, rubro, comuna, region, fuente, evidencia, compatibilidad, necesidad)
+    values ($1, $2, $3, 'Logística', 'Pudahuel', 'Metropolitana', 'https://example.org/fuente', 'Dato de prueba', 30, 25)
+    returning id, puntaje`
+  let prospectId
+  let draftId
+  await asUser(adminId, async () => {
+    const { rows } = await database.query(insertProspect, [companyId, 'Prospecto QA', 'https://www.example.org/servicios'])
+    prospectId = rows[0].id
+    assert.equal(rows[0].puntaje, 55)
+  })
+  await assert.rejects(asUser(adminId, () =>
+    database.query(insertProspect, [companyId, 'Otro nombre', 'http://example.org/empresa']),
+  ), { code: '23505' })
+  await assert.rejects(asUser(importerId, () =>
+    database.query(insertProspect, [companyId, 'Sin permiso', 'https://example.com']),
+  ), { code: '42501' })
+  await assert.rejects(asUser(adminId, () =>
+    database.query(insertProspect, [otherCompanyId, 'Empresa ajena', 'https://example.info']),
+  ), { code: '42501' })
+
+  await database.query(
+    `insert into public.usuario_permisos (empresa_id, user_id, modulo, permitido)
+     values ($1, $2, 'g_marketing', true)`, [companyId, importerId],
+  )
+  await asUser(importerId, async () => {
+    const inserted = await database.query(
+      `insert into public.gm_borradores (empresa_id, prospecto_id, canal, asunto, cuerpo, created_by)
+       values ($1, $2, 'correo', 'Asunto QA', 'Contenido QA', $3) returning id, estado, created_by`,
+      [companyId, prospectId, adminId],
+    )
+    draftId = inserted.rows[0].id
+    assert.equal(inserted.rows[0].estado, 'borrador')
+    assert.equal(inserted.rows[0].created_by, importerId)
+    await database.query("update public.gm_prospectos set etapa = 'contactado' where id = $1", [prospectId])
+    await database.query("update public.gm_prospectos set etapa = 'interesado' where id = $1", [prospectId])
+    await database.query("update public.gm_prospectos set etapa = 'contactado' where id = $1", [prospectId])
+    const { rows } = await database.query(
+      `select dia, vence_el - (now() at time zone 'America/Santiago')::date as dias_hasta_vencer
+       from public.gm_seguimientos where prospecto_id = $1 order by dia`, [prospectId],
+    )
+    assert.deepEqual(rows, [3, 7, 15].map((dia) => ({ dia, dias_hasta_vencer: dia })))
+  })
+  await assert.rejects(asUser(importerId, () =>
+    database.query("update public.gm_borradores set estado = 'aprobado' where id = $1", [draftId]),
+  ), { code: '42501' })
+  await assert.rejects(asUser(adminId, () =>
+    database.query(
+      `insert into public.gm_borradores (empresa_id, prospecto_id, canal, asunto, cuerpo, estado)
+       values ($1, $2, 'correo', 'Asunto QA', 'Contenido QA', 'aprobado')`,
+      [companyId, prospectId],
+    ),
+  ), /debe comenzar como borrador/)
+  await asUser(adminId, async () => {
+    const { rows } = await database.query(
+      "update public.gm_borradores set estado = 'aprobado', revisado_por = $2 where id = $1 returning revisado_por, revisado_at",
+      [draftId, importerId],
+    )
+    assert.equal(rows[0].revisado_por, adminId)
+    assert.ok(rows[0].revisado_at)
+  })
+  await asUser(importerId, async () => {
+    await database.query("update public.gm_prospectos set respondio = true where id = $1", [prospectId])
+    const { rows } = await database.query('select estado from public.gm_seguimientos where prospecto_id = $1', [prospectId])
+    assert.deepEqual(rows.map((row) => row.estado), ['cancelado', 'cancelado', 'cancelado'])
+    const pendingDraft = await database.query(
+      `insert into public.gm_borradores (empresa_id, prospecto_id, canal, asunto, cuerpo)
+       values ($1, $2, 'correo', 'Respuesta QA', 'Contenido QA') returning id`, [companyId, prospectId],
+    )
+    await database.query("update public.gm_prospectos set no_contactar = true where id = $1", [prospectId])
+    const canceled = await database.query('select estado from public.gm_borradores where id = $1', [pendingDraft.rows[0].id])
+    assert.equal(canceled.rows[0].estado, 'cancelado')
+  })
+  await assert.rejects(asUser(adminId, () =>
+    database.query(
+      `insert into public.gm_borradores (empresa_id, prospecto_id, canal, asunto, cuerpo)
+       values ($1, $2, 'correo', 'Asunto QA', 'Contenido QA')`, [companyId, prospectId],
+    ),
+  ), /bloqueado el contacto/)
+  console.log('PostgreSQL smoke test correcto: cotizaciones, permisos por empresa, prospección, seguimientos y aprobación.')
 } finally {
   await database.close()
 }

@@ -14,6 +14,7 @@ import { authenticate, createFileToken, createSession, publicUser, verifyFileTok
 import { canManageCredentials, validateCredentialChange } from './admin-users.mjs'
 import { databaseError, getActiveCompany, getCompanyAccess, pool, withUserTransaction } from './db.mjs'
 import { fetchGoogleAdsMetrics, googleAdsConfiguration, persistGoogleAdsRows } from './google-ads.mjs'
+import { lookupTender } from './mercado-publico.mjs'
 import { calculateCommission, commercialRules, quoteNetAmount, receiptFilename, validateCommercialRules } from './commissions.mjs'
 import { ALL_MODULES, hasAnyModule, RPC_ALLOWLIST, SET_RETURNING_RPCS } from './policies.mjs'
 import { executeDataQuery } from './query.mjs'
@@ -729,6 +730,29 @@ app.post('/api/functions/sincronizar-google-ads', authenticate, async (req, res)
   } catch (error) {
     const status = error.status || 502
     res.status(status).json({ error: error.message || 'No fue posible sincronizar Google Ads.', code: error.code || 'GOOGLE_ADS_SYNC_ERROR' })
+  }
+})
+
+const tenderLookupLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 12,
+  keyGenerator: (req) => req.user.id,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Se alcanzó el límite de consultas. Reintenta en un minuto.' },
+})
+
+app.post('/api/functions/consultar-mercado-publico', authenticate, tenderLookupLimiter, async (req, res) => {
+  try {
+    const companyId = await getActiveCompany(req.user.id)
+    const access = await getCompanyAccess(req.user.id, companyId)
+    if (!companyId || !access || !hasAnyModule(access, ['g_marketing'])) {
+      return res.status(403).json({ error: 'No tienes acceso a TH G-Marketing.' })
+    }
+    const data = await lookupTender({ code: req.body?.codigo })
+    res.json({ data })
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'No se pudo consultar Mercado Público.' })
   }
 })
 

@@ -22,6 +22,7 @@ export const MODULE_GROUPS = [
       { key: 'publicaciones', label: 'Publicaciones' },
       { key: 'ordenes', label: 'Órdenes de trabajo' },
       { key: 'crm', label: 'CRM' },
+      { key: 'g_marketing', label: 'TH G-Marketing' },
       { key: 'whatsapp', label: 'WhatsApp' },
     ],
   },
@@ -77,6 +78,7 @@ export const PAGE_MODULE: Record<string, ModuleKey> = {
   'publicaciones-productos': 'publicaciones',
   ordenes: 'ordenes',
   crm: 'crm',
+  'g-marketing': 'g_marketing',
   whatsapp: 'whatsapp',
   'rrhh-personas': 'rrhh_personas',
   'rrhh-contratos': 'rrhh_contratos',
@@ -99,7 +101,7 @@ export const PAGE_MODULE: Record<string, ModuleKey> = {
 
 const PAGE_ORDER = [
   'dashboard', 'google-ads', 'clientes', 'empresas-asociadas', 'presupuestos',
-  'cotizaciones', 'ordenes-compra', 'comprobantes-comisiones', 'publicaciones-productos', 'ordenes', 'crm', 'whatsapp',
+  'cotizaciones', 'ordenes-compra', 'comprobantes-comisiones', 'publicaciones-productos', 'ordenes', 'crm', 'g-marketing', 'whatsapp',
   'rrhh-personas', 'rrhh-contratos', 'rrhh-ausencias', 'rrhh-documentos',
   'personas-pagos', 'flota-vehiculos', 'inventario', 'maquinaria', 'repuestos', 'epp-ropa',
   'documentos-empresa', 'cpanel-hosting', 'auditorias', 'importar', 'ia', 'supabase', 'usuarios-permisos',

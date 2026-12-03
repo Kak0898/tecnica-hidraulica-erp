@@ -24,6 +24,7 @@ const groups = [
       { key: 'publicaciones-productos', label: 'Publicaciones', icon: Megaphone },
       { key: 'ordenes', label: 'Órdenes de trabajo', icon: Wrench },
       { key: 'crm', label: 'CRM', icon: Building2 },
+      { key: 'g-marketing', label: 'TH G-Marketing', icon: Megaphone },
       { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
     ],
   },
