@@ -96,3 +96,28 @@ test('keeps the agenda entry and searches by the name used on its old budget', (
   assert.match(app.innerHTML, /value="agenda-id"[^>]*>Nueva Razón SpA/);
   assert.doesNotMatch(app.innerHTML, /value="budget:budget-id"/);
 });
+
+test('finds a budget by its exact folio with or without prefix and leading zeros', async ()=>{
+  const rows = [
+    {id:'rut-hit', pre_numero:'PRE-00400', cliente_rut:'76000590'},
+    {id:'different', pre_numero:'PRE-000590'},
+    {id:'legacy', pre_numero:'59'},
+    {id:'issued', pre_numero:'PRE-00059'},
+    {id:'imported', pre_numero:'IMP-PRE-59-0030', origen_documento:'importado', data:{folioOriginal:'PRE-59'}},
+    {id:'import-sequence', pre_numero:'IMP-PRE-80-00059', origen_documento:'importado', data:{folioOriginal:'PRE-80'}},
+  ];
+  const {app, run} = moduleUnderTest(async ()=>({data:{data:rows}, error:null}));
+  await run('initSupabase(); loadSavedDocs()');
+  for (const folio of ['00059', '59', 'PRE-00059', 'pre 59']) {
+    run(`setBudgetSearch(${JSON.stringify(folio)})`);
+    assert.match(app.innerHTML, /PRESUPUESTO PRE-00059<\/b>/);
+    assert.match(app.innerHTML, /PRESUPUESTO 59<\/b>/);
+    assert.match(app.innerHTML, /PRESUPUESTO IMP-PRE-59-0030<\/b>/);
+    assert.match(app.innerHTML, /Folio original: PRE-59/);
+    assert.doesNotMatch(app.innerHTML, /PRESUPUESTO (?:PRE-000590|IMP-PRE-80-00059)<\/b>/);
+  }
+  run("setBudgetSearch('00059')");
+  assert.ok(app.innerHTML.indexOf('PRESUPUESTO PRE-00059</b>') < app.innerHTML.indexOf('PRESUPUESTO PRE-00400</b>'));
+  run("setBudgetSearch('IMP-PRE-59-0030')");
+  assert.match(app.innerHTML, /Mostrando 1 a 1 de 1 presupuestos/);
+});

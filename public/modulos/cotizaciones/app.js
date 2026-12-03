@@ -532,8 +532,24 @@ function filteredClients(budgets=[]){
       client.history?.some(doc=>matchesCommercialSearch(clientSearch, [doc.cliente, doc.contacto, doc.email, doc.telefono, doc.direccion], doc.rut));
   });
 }
+function budgetFolioNumber(value){
+  const digits = /^(?:pre\s*-?\s*)?(\d+)$/.exec(normalizedSearch(value))?.[1];
+  return digits?.replace(/^0+(?=\d)/, '') || '';
+}
 function budgetHistoryPage(budgets){
-  const matches = budgets.filter(({doc})=>matchesCommercialSearch(budgetSearch, [doc.cliente, doc.preNumero], doc.rut));
+  const folioTerm = budgetFolioNumber(budgetSearch);
+  const exact = [];
+  const otherMatches = [];
+  for (const item of budgets) {
+    const {doc} = item;
+    const folios = [doc.preNumero, doc.origenDocumento === 'importado' ? doc.folioOriginal : ''];
+    if (folioTerm && folios.some(folio=>budgetFolioNumber(folio) === folioTerm)) {
+      exact.push(item);
+    } else if (matchesCommercialSearch(budgetSearch, [doc.cliente, ...(folioTerm ? [] : folios)], doc.rut)) {
+      otherMatches.push(item);
+    }
+  }
+  const matches = exact.concat(otherMatches);
   const pageCount = Math.max(1, Math.ceil(matches.length / BUDGET_PAGE_SIZE));
   const page = Math.max(1, Math.min(budgetPage, pageCount));
   const start = (page - 1) * BUDGET_PAGE_SIZE;
@@ -1752,7 +1768,7 @@ function render(renderOptions={}){
         </div>
       ` : ''}
       ${history ? `
-        <div class="field"><label for="budget-history-search">Buscar por cliente, RUT o folio</label><input id="budget-history-search" value="${esc(budgetSearch)}" oninput="setBudgetSearch(this.value)" placeholder="Ej.: Taller Central, 761714503 o PRE-128"></div>
+        <div class="field"><label for="budget-history-search">Buscar por cliente, RUT o folio</label><input id="budget-history-search" value="${esc(budgetSearch)}" oninput="setBudgetSearch(this.value)" placeholder="Ej.: 00059, Taller Central o 761714503"></div>
         <p class="small" role="status">${history.total ? `Mostrando ${history.start + 1} a ${history.start + history.rows.length} de ${history.total} presupuestos${budgetSearch.trim() ? ` (${availableBudgets.length} guardados en total)` : ''}.` : ''}</p>
       ` : ''}
       ${loadingSavedDocs ? '<p class="small" role="status">Cargando historial…</p>' : ''}
@@ -1761,6 +1777,7 @@ function render(renderOptions={}){
         <div class="saved">
           <b>${esc(isQuoteDoc(s.doc) ? quoteIdentifier(s.doc, s.id) : 'PRESUPUESTO ' + (s.doc.preNumero || 'SIN N°'))}</b>
           <span>${esc(s.doc.cliente || 'Sin cliente')}${history && s.doc.rut ? ` · ${esc(formatRut(s.doc.rut))}` : ''} · ${esc(s.doc.savedAt||'')}</span>
+          ${history && s.doc.origenDocumento === 'importado' && s.doc.folioOriginal ? `<span class="saved-origin">Folio original: ${esc(s.doc.folioOriginal)}</span>` : ''}
           ${isQuoteDoc(s.doc) ? `<span class="saved-origin">${s.doc.origenDocumento === 'importado' ? `Importada${s.doc.importacionArchivo ? ` desde ${esc(s.doc.importacionArchivo)}` : ''}` : s.doc.correspondePresupuesto ? `Presupuesto: ${esc(s.doc.presupuestoOrigenNumero || 'vinculado')}` : 'Sin presupuesto asociado'}</span>` : ''}
           <div class="btns"><button class="ghost" onclick="loadDoc('${esc(s.id)}')">Abrir</button><button class="primary" onclick="duplicateSavedDoc('${esc(s.id)}')">Copiar como nueva</button><button class="danger" onclick="deleteSaved('${esc(s.id)}')">Borrar</button></div>
         </div>
