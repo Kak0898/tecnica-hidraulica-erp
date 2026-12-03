@@ -145,6 +145,12 @@ let workflowMode = INITIAL_MODE;
 let availableClients = [];
 let activeCompanyId = '';
 let clientSearch = '';
+let budgetSearch = '';
+let budgetPage = 1;
+let loadingSavedDocs = false;
+let savedDocsError = false;
+const BUDGET_PAGE_SIZE = 50;
+const SAVED_DOCS_BATCH_SIZE = 250;
 
 function loadCurrent(){
   let autosave = null;
@@ -194,6 +200,7 @@ function loadCurrent(){
 function initSupabase(){
   if (window.intranetApi) {
     supabaseClient = window.intranetApi;
+    saved = [];
     counterStatus = { type:'ok', text:'PostgreSQL conectado para presupuestos y cotizaciones.' };
     saveStatus = state.savedAt && !state.dirty
       ? { type:'ok', text:'Documento guardado. PDF / Imprimir habilitado.' }
@@ -474,25 +481,73 @@ function documentKindOf(doc){return isQuoteDoc(doc) ? 'cotizacion' : 'presupuest
 function budgetDocuments(){return saved.filter(item=>documentKindOf(item.doc) === 'presupuesto')}
 function quoteDocuments(){return saved.filter(item=>documentKindOf(item.doc) === 'cotizacion')}
 function normalizedSearch(value){
-  return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ');
 }
-function filteredClients(){
-  const term = normalizedSearch(clientSearch);
-  if (!term) return availableClients;
-  return availableClients.filter(client=>{
-    const contactText = clientContacts(client).map(contact=>`${contact.nombre || ''} ${contact.email || ''} ${contact.telefono || ''}`).join(' ');
-    return normalizedSearch(`${clientDisplayName(client)} ${client.rut || ''} ${client.email || ''} ${client.telefono || ''} ${client.direccion || ''} ${contactText}`).includes(term);
+function searchRut(value){
+  const clean = String(value || '').replace(/[.\s-]/g, '').toLowerCase();
+  return /^\d+k?$/.test(clean) ? clean : '';
+}
+function matchesCommercialSearch(query, fields, rut){
+  const term = normalizedSearch(query);
+  if (!term) return true;
+  const rutTerm = searchRut(term);
+  if (rutTerm && searchRut(rut).includes(rutTerm)) return true;
+  const text = normalizedSearch(fields.join(' '));
+  return term.split(' ').every(word=>text.includes(word));
+}
+function budgetHistoryClients(budgets){
+  const clients = availableClients.map(client=>({...client, history:[]}));
+  const byId = new Map(clients.map(client=>[String(client.id), client]));
+  const byRut = new Map();
+  const byNameWithoutRut = new Map();
+  function index(client){
+    const rut = searchRut(client.rut);
+    const name = normalizedSearch(client.razon_social || client.nombre_fantasia);
+    if (rut && !byRut.has(rut)) byRut.set(rut, client);
+    if (!rut && name && !byNameWithoutRut.has(name)) byNameWithoutRut.set(name, client);
+  }
+  clients.forEach(index);
+  for (const {doc, id} of budgets) {
+    const name = normalizedSearch(doc.cliente);
+    const rut = searchRut(doc.rut);
+    if (!name && !rut) continue;
+    const match = (doc.clienteId && byId.get(String(doc.clienteId))) ||
+      (rut ? byRut.get(rut) : byNameWithoutRut.get(name));
+    if (match) {
+      match.history.push(doc);
+      continue;
+    }
+    const client = {id:`budget:${id}`, razon_social:doc.cliente, rut:doc.rut, history:[doc], budgetSnapshot:doc};
+    clients.push(client);
+    index(client);
+  }
+  return clients;
+}
+function filteredClients(budgets=[]){
+  const clients = budgets.length ? budgetHistoryClients(budgets) : availableClients;
+  if (!normalizedSearch(clientSearch)) return clients;
+  return clients.filter(client=>{
+    const contacts = clientContacts(client).flatMap(contact=>[contact.nombre, contact.email, contact.telefono]);
+    return matchesCommercialSearch(clientSearch, [client.razon_social, client.nombre_fantasia, client.email, client.telefono, client.direccion, ...contacts], client.rut) ||
+      client.history?.some(doc=>matchesCommercialSearch(clientSearch, [doc.cliente, doc.contacto, doc.email, doc.telefono, doc.direccion], doc.rut));
   });
+}
+function budgetHistoryPage(budgets){
+  const matches = budgets.filter(({doc})=>matchesCommercialSearch(budgetSearch, [doc.cliente, doc.preNumero], doc.rut));
+  const pageCount = Math.max(1, Math.ceil(matches.length / BUDGET_PAGE_SIZE));
+  const page = Math.max(1, Math.min(budgetPage, pageCount));
+  const start = (page - 1) * BUDGET_PAGE_SIZE;
+  return {rows:matches.slice(start, start + BUDGET_PAGE_SIZE), total:matches.length, page, pageCount, start};
 }
 function sameClientDocument(doc, client=registeredClient(state.clienteId)){
   if (!doc) return false;
   if (client?.id && doc.clienteId && String(doc.clienteId) === String(client.id)) return true;
-  const clientRut = normalizedSearch(client?.rut || state.rut);
-  const docRut = normalizedSearch(doc.rut);
-  if (clientRut && docRut && clientRut === docRut) return true;
-  const selectedName = normalizedSearch(clientDisplayName(client) || state.cliente);
+  const clientRut = searchRut(client?.rut || state.rut);
+  const docRut = searchRut(doc.rut);
+  if (clientRut && docRut) return clientRut === docRut;
+  const selectedNames = [state.cliente, client?.razon_social, client?.nombre_fantasia].map(normalizedSearch);
   const docName = normalizedSearch(doc.cliente);
-  return Boolean(selectedName && docName && selectedName === docName);
+  return Boolean(docName && selectedNames.includes(docName));
 }
 function clientPreviousDocuments(){
   if (!state.clienteId && !String(state.cliente || state.rut || '').trim()) return [];
@@ -571,6 +626,19 @@ function selectRegisteredClient(value){
     render({preserveScroll:true});
     return;
   }
+  if (value.startsWith('budget:')) {
+    const previous = budgetDocuments().find(item=>`budget:${item.id}` === value)?.doc;
+    if (!previous) return;
+    for (const field of ['cliente', 'contacto', 'direccion', 'giro', 'comuna', 'ciudad', 'email']) state[field] = previous[field] || '';
+    state.rut = formatRut(previous.rut);
+    state.telefono = formatPhone(previous.telefono);
+    state.clienteId = null;
+    state.contactoId = null;
+    markDirty();
+    persist();
+    render({preserveScroll:true});
+    return;
+  }
   const client = registeredClient(value);
   if (!client) return;
   const contacts = clientContacts(client);
@@ -593,6 +661,16 @@ function selectRegisteredClient(value){
 function setClientSearch(value){
   clientSearch = value;
   render({preserveScroll:true});
+}
+function setBudgetSearch(value){
+  budgetSearch = value;
+  budgetPage = 1;
+  render({preserveScroll:true});
+}
+function setBudgetPage(value){
+  budgetPage = value;
+  render({preserveScroll:true});
+  document.getElementById('budget-history-search')?.focus();
 }
 function selectRegisteredContact(value){
   const contact = clientContacts().find(item=>String(item.id)===String(value));
@@ -1193,20 +1271,32 @@ function docFromDb(row){
 
 async function loadSavedDocs(){
   if (!supabaseClient) return;
+  loadingSavedDocs = true;
+  savedDocsError = false;
+  render({preserveScroll:true});
   try {
-    const { data, error } = await supabaseClient
-      .from('cotizacion_documentos')
-      .select('*')
-      .order('updated_at', { ascending:false })
-      .limit(5000);
-    if (error) throw error;
-    saved = (data || []).map(row => ({id: row.id, doc: docFromDb(row), source:'supabase'}));
-    localStorage.setItem('th_saved', JSON.stringify(saved));
+    const documents = new Map();
+    for (let offset = 0; ; offset += SAVED_DOCS_BATCH_SIZE) {
+      let query = supabaseClient.from('cotizacion_documentos').select('*');
+      if (activeCompanyId) query = query.eq('empresa_id', activeCompanyId);
+      const { data, error } = await query
+        .order('updated_at', { ascending:false })
+        .order('id')
+        .range(offset, offset + SAVED_DOCS_BATCH_SIZE - 1);
+      if (error) throw error;
+      for (const row of data) {
+        if (!documents.has(row.id)) documents.set(row.id, {id:row.id, doc:docFromDb(row), source:'supabase'});
+      }
+      if (data.length < SAVED_DOCS_BATCH_SIZE) break;
+    }
+    saved = [...documents.values()];
   } catch (err) {
     console.error(err);
-    saveStatus = { type:'bad', text:'No se pudieron cargar documentos desde PostgreSQL. Revisa la API y la base de datos.' };
+    savedDocsError = true;
+  } finally {
+    loadingSavedDocs = false;
+    render({preserveScroll:true});
   }
-  render();
 }
 
 async function newDoc(kind=workflowMode){
@@ -1387,7 +1477,7 @@ async function saveDoc(){
       const existing = saved.findIndex(x => String(x.doc.numero || x.doc.preNumero) === String(state.numero || state.preNumero));
       const record = {id, doc:JSON.parse(JSON.stringify(state)), source:'local'};
       if (existing >= 0) saved[existing] = record; else saved.unshift(record);
-      localStorage.setItem('th_saved',JSON.stringify(saved.slice(0,50)));
+      localStorage.setItem('th_saved',JSON.stringify(saved));
       actionMessage = state.numeroReservado
         ? 'Cotización guardada. Puede imprimir o guardar en PDF.'
         : 'Presupuesto guardado. Puede imprimirlo, enviarlo al cliente o crear una cotización vinculada.';
@@ -1442,14 +1532,23 @@ function render(renderOptions={}){
   const preserveScroll = Boolean(renderOptions.preserveScroll);
   const previousPanel = document.querySelector('.panel');
   const previousPanelScroll = preserveScroll && previousPanel ? previousPanel.scrollTop : 0;
+  const activeInput = document.activeElement;
+  const searchFocus = preserveScroll && ['client-history-search', 'budget-history-search'].includes(activeInput?.id)
+    ? {id:activeInput.id, start:activeInput.selectionStart, end:activeInput.selectionEnd}
+    : null;
   const t=totals();
   const statusClass = counterStatus.type === 'ok' ? 'ok' : counterStatus.type === 'bad' ? 'bad' : 'warn';
   const saveClass = saveStatus.type === 'ok' ? 'ok' : saveStatus.type === 'bad' ? 'bad' : 'warn';
   const exportDisabled = !canExport() || savingDoc;
   const isFinal = isQuoteDoc();
   const availableBudgets = budgetDocuments();
-  const visibleSaved = (isFinal ? quoteDocuments() : availableBudgets).slice(0, 80);
-  const clientsForSelect = filteredClients().slice(0, 120);
+  const history = isFinal ? null : budgetHistoryPage(availableBudgets);
+  const quotes = isFinal ? quoteDocuments() : [];
+  const visibleSaved = isFinal ? quotes.slice(0, 80) : history.rows;
+  const matchingClients = filteredClients(isFinal ? [] : availableBudgets);
+  const clientsForSelect = clientSearch.trim() ? matchingClients : matchingClients.slice(0, 120);
+  const selectedClientKey = state.clienteId || clientsForSelect.find(client=>
+    client.budgetSnapshot && sameClientDocument(client.budgetSnapshot, null))?.id;
   const previousClientDocs = clientPreviousDocuments();
   const docLabel = isFinal ? 'COTIZACIÓN' : 'PRESUPUESTO';
   const displayNumber = loadingNumber
@@ -1475,6 +1574,7 @@ function render(renderOptions={}){
     <aside class="panel">
       <h1>${isFinal ? 'Cotizaciones ERP' : 'Presupuestos ERP'}</h1>
       <p class="sub">${isFinal ? 'Crea una cotización desde un presupuesto existente o indícala como independiente.' : 'Prepara y guarda presupuestos técnicos sin convertirlos automáticamente en cotizaciones.'}</p>
+      ${!isFinal ? '<button type="button" class="ghost" onclick="document.getElementById(\'budget-history-search\').focus()">Buscar presupuesto guardado</button>' : ''}
 
       ${isFinal ? `
         <div class="origin-box">
@@ -1517,8 +1617,10 @@ function render(renderOptions={}){
 
       <div class="section-title">${isFinal ? 'Cliente cotización final' : 'Cliente presupuesto'}</div>
       <div class="registered-client-box">
-        <div class="field"><label>Buscar cliente anterior</label><input value="${esc(clientSearch)}" oninput="setClientSearch(this.value)" placeholder="Nombre, RUT, correo o teléfono"></div>
-        <div class="field"><label>Usar cliente registrado</label><select onchange="selectRegisteredClient(this.value)"><option value="manual" ${!state.clienteId ? 'selected' : ''}>Ingreso manual / cliente nuevo</option>${clientsForSelect.map(client=>`<option value="${esc(client.id)}" ${String(state.clienteId)===String(client.id)?'selected':''}>${esc(clientDisplayName(client))}${client.rut ? ` · ${esc(client.rut)}` : ''}</option>`).join('')}</select></div>
+        <div class="field"><label for="client-history-search">Buscar cliente anterior</label><input id="client-history-search" value="${esc(clientSearch)}" oninput="setClientSearch(this.value)" placeholder="Nombre, RUT, correo o teléfono"></div>
+        <div class="field"><label for="client-history-select">Elegir cliente anterior</label><select id="client-history-select" onchange="selectRegisteredClient(this.value)"><option value="manual" ${!selectedClientKey ? 'selected' : ''}>Ingreso manual / cliente nuevo</option>${clientsForSelect.map(client=>`<option value="${esc(client.id)}" ${String(selectedClientKey)===String(client.id)?'selected':''}>${esc(clientDisplayName(client))}${client.rut ? ` · ${esc(formatRut(client.rut))}` : ''}${client.budgetSnapshot ? ' · Presupuesto anterior' : ''}</option>`).join('')}</select></div>
+        ${clientSearch.trim() && !matchingClients.length ? '<p class="small" role="status">No se encontraron clientes con esa búsqueda.</p>' : ''}
+        ${!clientSearch.trim() && matchingClients.length > clientsForSelect.length ? `<p class="small">Mostrando ${clientsForSelect.length} de ${matchingClients.length} clientes. La búsqueda incluye todos.</p>` : ''}
         ${state.clienteId && clientContacts().length ? `<div class="field"><label>Contacto registrado</label><select onchange="selectRegisteredContact(this.value)">${clientContacts().map(contact=>`<option value="${esc(contact.id)}" ${String(state.contactoId)===String(contact.id)?'selected':''}>${esc(contact.nombre)}${contact.cargo ? ` · ${esc(contact.cargo)}` : ''}</option>`).join('')}</select></div>` : ''}
         <p class="small">Al elegir un cliente se completan automáticamente razón social, RUT, dirección, contacto, teléfono y correo. Puedes ajustarlos solo para este documento.</p>
         ${previousClientDocs.length ? `
@@ -1649,8 +1751,28 @@ function render(renderOptions={}){
           </div>
         </div>
       ` : ''}
-      <div class="saved-list">${visibleSaved.map(s=>`<div class="saved"><b>${esc(isQuoteDoc(s.doc) ? quoteIdentifier(s.doc, s.id) : 'PRESUPUESTO ' + (s.doc.preNumero || 'SIN N°'))}</b><span>${esc(s.doc.cliente || 'Sin cliente')} · ${esc(s.doc.savedAt||'')}</span>${isQuoteDoc(s.doc) ? `<span class="saved-origin">${s.doc.origenDocumento === 'importado' ? `Importada${s.doc.importacionArchivo ? ` desde ${esc(s.doc.importacionArchivo)}` : ''}` : s.doc.correspondePresupuesto ? `Presupuesto: ${esc(s.doc.presupuestoOrigenNumero || 'vinculado')}` : 'Sin presupuesto asociado'}</span>` : ''}<div class="btns"><button class="ghost" onclick="loadDoc('${esc(s.id)}')">Abrir</button><button class="primary" onclick="duplicateSavedDoc('${esc(s.id)}')">Copiar como nueva</button><button class="danger" onclick="deleteSaved('${esc(s.id)}')">Borrar</button></div></div>`).join('')||`<p class="small">Aún no hay ${isFinal ? 'cotizaciones' : 'presupuestos'} guardados.</p>`}</div>
-      ${((isFinal ? quoteDocuments() : availableBudgets).length > visibleSaved.length) ? `<p class="small">Mostrando los últimos ${visibleSaved.length}. La exportación usa todos los documentos cargados.</p>` : ''}
+      ${history ? `
+        <div class="field"><label for="budget-history-search">Buscar por cliente, RUT o folio</label><input id="budget-history-search" value="${esc(budgetSearch)}" oninput="setBudgetSearch(this.value)" placeholder="Ej.: Taller Central, 761714503 o PRE-128"></div>
+        <p class="small" role="status">${history.total ? `Mostrando ${history.start + 1} a ${history.start + history.rows.length} de ${history.total} presupuestos${budgetSearch.trim() ? ` (${availableBudgets.length} guardados en total)` : ''}.` : ''}</p>
+      ` : ''}
+      ${loadingSavedDocs ? '<p class="small" role="status">Cargando historial…</p>' : ''}
+      ${savedDocsError ? '<div class="btns"><span role="alert">No se pudo cargar el historial completo.</span><button type="button" class="ghost" onclick="loadSavedDocs()">Reintentar</button></div>' : ''}
+      <div class="saved-list">${visibleSaved.map(s=>`
+        <div class="saved">
+          <b>${esc(isQuoteDoc(s.doc) ? quoteIdentifier(s.doc, s.id) : 'PRESUPUESTO ' + (s.doc.preNumero || 'SIN N°'))}</b>
+          <span>${esc(s.doc.cliente || 'Sin cliente')}${history && s.doc.rut ? ` · ${esc(formatRut(s.doc.rut))}` : ''} · ${esc(s.doc.savedAt||'')}</span>
+          ${isQuoteDoc(s.doc) ? `<span class="saved-origin">${s.doc.origenDocumento === 'importado' ? `Importada${s.doc.importacionArchivo ? ` desde ${esc(s.doc.importacionArchivo)}` : ''}` : s.doc.correspondePresupuesto ? `Presupuesto: ${esc(s.doc.presupuestoOrigenNumero || 'vinculado')}` : 'Sin presupuesto asociado'}</span>` : ''}
+          <div class="btns"><button class="ghost" onclick="loadDoc('${esc(s.id)}')">Abrir</button><button class="primary" onclick="duplicateSavedDoc('${esc(s.id)}')">Copiar como nueva</button><button class="danger" onclick="deleteSaved('${esc(s.id)}')">Borrar</button></div>
+        </div>
+      `).join('') || (loadingSavedDocs || savedDocsError ? '' : `<p class="small">${history && budgetSearch.trim() ? 'No se encontraron presupuestos con esa búsqueda.' : `Aún no hay ${isFinal ? 'cotizaciones' : 'presupuestos'} guardados.`}</p>`)}</div>
+      ${history?.pageCount > 1 ? `
+        <nav class="btns" aria-label="Paginación de presupuestos">
+          <button type="button" class="ghost" onclick="setBudgetPage(${history.page - 1})" ${history.page === 1 ? 'disabled' : ''}>Anterior</button>
+          <span class="small">Página ${history.page} de ${history.pageCount}</span>
+          <button type="button" class="ghost" onclick="setBudgetPage(${history.page + 1})" ${history.page === history.pageCount ? 'disabled' : ''}>Siguiente</button>
+        </nav>
+      ` : ''}
+      ${isFinal && quotes.length > visibleSaved.length ? `<p class="small">Mostrando las últimas ${visibleSaved.length}. La exportación usa todos los documentos cargados.</p>` : ''}
     </aside>
 
     <section class="preview-wrap">
@@ -1661,13 +1783,18 @@ function render(renderOptions={}){
     const panel = app.querySelector('.panel');
     if (panel) panel.scrollTop = previousPanelScroll;
   }
+  if (searchFocus) {
+    const input = document.getElementById(searchFocus.id);
+    input?.focus({preventScroll:true});
+    input?.setSelectionRange(searchFocus.start, searchFocus.end);
+  }
 }
 
 async function boot(){
   initSupabase();
   await loadBranding();
-  render();
-  await loadSavedDocs();
+  if (supabaseClient) await loadSavedDocs();
+  else render();
 }
 
 function showBootError(err){

@@ -54,6 +54,7 @@
       this.filters = [];
       this.orders = [];
       this.rowLimit = null;
+      this.rowOffset = 0;
       this.singleMode = null;
     }
     select(columns='*') { this.selection = columns; return this; }
@@ -63,13 +64,14 @@
     eq(column, value) { this.filters.push({column, operator:'eq', value}); return this; }
     order(column, options={}) { this.orders.push({column, ascending:options.ascending, nullsFirst:options.nullsFirst}); return this; }
     limit(value) { this.rowLimit = value; return this; }
+    range(from, to) { this.rowOffset = from; this.rowLimit = to - from + 1; return this; }
     single() { this.singleMode = 'single'; return this; }
     maybeSingle() { this.singleMode = 'maybe'; return this; }
     async execute() {
       const result = await request('/data/query', {
         table:this.table, action:this.action, select:this.selection,
         payload:this.payload, filters:this.filters, orders:this.orders,
-        limit:this.rowLimit, offset:0,
+        limit:this.rowLimit, offset:this.rowOffset,
       });
       if (result.error) return {data:null, error:result.error};
       const rows = result.data?.data || [];
