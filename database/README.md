@@ -76,6 +76,22 @@ que el operador revise y complete la ficha antes de guardarla. Marcar un
 prospecto como contactado crea las tareas internas de los días 3, 7 y 15 en
 `America/Santiago`. El módulo no está conectado a proveedores de envío.
 
+### Cargar prospectos investigados por un agente
+
+En **TH G-Marketing → Prospectos → Importar JSON** se puede adjuntar o pegar
+una lista JSON de hasta 100 prospectos. La vista previa muestra la evidencia,
+marca duplicados por razón social, RUT o dominio en la empresa activa, y permite
+elegir qué filas válidas se guardan. No se validan los hechos de forma automática.
+El lote no modifica fichas existentes ni marca prospectos como contactados.
+
+Cada objeto requiere `razon_social`, `rubro`, `comuna`, `region`, `fuente`
+(URL pública), `evidencia` (hechos comprobados) e `investigado_el` (`AAAA-MM-DD`).
+Son opcionales `nombre_comercial`, `rut`, `sitio_web`, `correo`, `telefono`,
+`direccion`, `servicio`, `inferencias` y `confianza` (`baja`, `media` o `alta`).
+No inventar datos faltantes. Los puntajes opcionales son enteros:
+`compatibilidad` (0–30), `necesidad` (0–25), `cercania`, `contacto` y
+`recurrencia` (0–15 cada uno).
+
 Las migraciones incrementales no borran cotizaciones, personas ni comprobantes. Para habilitar reglas personales de vendedores, recálculo e importación de cotizaciones con folios repetidos:
 
 ```bash

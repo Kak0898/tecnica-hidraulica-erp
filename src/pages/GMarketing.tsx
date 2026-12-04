@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { CalendarClock, ClipboardCheck, Kanban, Plus, Radar, RefreshCw, Target, UsersRound } from 'lucide-react'
+import { CalendarClock, ClipboardCheck, Kanban, Plus, Radar, RefreshCw, Target, Upload, UsersRound } from 'lucide-react'
 import { Card } from '../components/Card'
 import { useEmpresa } from '../lib/empresa'
 import { usePermisos } from '../lib/permisos'
 import { supabase } from '../lib/supabase'
 import { DraftForm, Field, inputClass, primary, ProspectForm, secondary, TenderForm, TenderLookupForm } from './g-marketing/forms'
+import { ProspectImport } from './g-marketing/ProspectImport'
+import { type ProspectImportValues } from '../../shared/g-marketing-import.js'
 import {
   clpLabel, dateLabel, draftStates, isClosed, normalizeSearch, priority, safeUrl, stages, todayInSantiago,
   type Draft, type FollowUp, type Prospect, type Stage, type Tender, type TenderLookup,
@@ -23,6 +25,7 @@ type Table = 'gm_prospectos' | 'gm_seguimientos' | 'gm_licitaciones' | 'gm_borra
 type Values = Record<string, string | number | boolean | null>
 type Form =
   | { kind: 'prospecto'; prospect?: Prospect }
+  | { kind: 'importar_prospectos' }
   | { kind: 'licitacion'; imported?: TenderLookup }
   | { kind: 'consulta_licitacion' }
   | { kind: 'borrador'; prospect: Prospect; draft?: Draft }
@@ -132,6 +135,28 @@ export function GMarketing() {
     }
   }
 
+  async function importProspects(values: ProspectImportValues[]) {
+    if (!activeEmpresaId || saving || !values.length) return
+    setSaving(true)
+    setNotice(null)
+    try {
+      const { data, error } = await supabase.from('gm_prospectos')
+        .insert(values.map((row) => ({ ...row, empresa_id: activeEmpresaId }))).select('id')
+      if (error?.code === '23505') {
+        setNotice({ message: 'El lote no se guardó: apareció un duplicado. Revisa la vista previa actualizada.', tone: 'error' })
+        await refresh()
+      } else if (error || data?.length !== values.length) {
+        setNotice({ message: error?.message || 'No se pudo confirmar la importación. Actualiza y revisa antes de reintentar.', tone: 'error' })
+      } else {
+        setForm(null)
+        setNotice({ message: `${data.length} prospectos importados.`, tone: 'success' })
+        await refresh()
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const { prospects = [], followUps = [], tenders = [], drafts = [] } = records ?? {}
   const prospectMap = new Map(prospects.map((prospect) => [prospect.id, prospect]))
   const today = todayInSantiago()
@@ -199,6 +224,7 @@ export function GMarketing() {
       </p>}
 
       {form?.kind === 'prospecto' && <ProspectForm key={form.prospect?.id ?? 'nuevo'} prospect={form.prospect} saving={saving} onClose={() => setForm(null)} onSave={(values) => save('gm_prospectos', values, form.prospect?.id)} />}
+      {form?.kind === 'importar_prospectos' && <ProspectImport prospects={prospects} today={today} saving={saving} blocked={blocked} onClose={() => setForm(null)} onImport={importProspects} />}
       {form?.kind === 'consulta_licitacion' && <TenderLookupForm onClose={() => setForm(null)} onFound={(imported) => setForm({ kind: 'licitacion', imported })} />}
       {form?.kind === 'licitacion' && <TenderForm key={form.imported?.codigo ?? 'manual'} imported={form.imported} saving={saving} onClose={() => setForm(null)} onSave={(values) => save('gm_licitaciones', values)} />}
       {form?.kind === 'borrador' && <DraftForm key={form.draft?.id ?? form.prospect.id} prospect={form.prospect} draft={form.draft} saving={saving} onClose={() => setForm(null)} onSave={(values) => save('gm_borradores', form.draft ? values : { ...values, prospecto_id: form.prospect.id }, form.draft?.id)} />}
@@ -210,6 +236,7 @@ export function GMarketing() {
           </div>
           <label className="flex min-h-11 items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={priorityOnly} onChange={(event) => setPriorityOnly(event.target.checked)} /> Solo prioridad alta</label>
           <button type="button" className={`${primary} sm:ml-auto`} disabled={blocked} onClick={() => setForm({ kind: 'prospecto' })}><Plus size={17} aria-hidden="true" /> Registrar prospecto</button>
+          {section === 'prospectos' && <button type="button" className={secondary} disabled={blocked} onClick={() => { setNotice(null); setForm({ kind: 'importar_prospectos' }) }}><Upload size={17} aria-hidden="true" /> Importar JSON</button>}
         </div>
         {!filtered.length && <Empty>{search || priorityOnly ? 'No hay prospectos que coincidan con estos filtros.' : 'Registra un prospecto y su fuente para iniciar la prospección.'}</Empty>}
       </>}

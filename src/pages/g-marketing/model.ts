@@ -1,3 +1,5 @@
+import { prospectScoreLimits } from '../../../shared/g-marketing-import.js'
+
 export const stages = {
   prospecto: 'Prospecto',
   investigado: 'Investigado',
@@ -15,11 +17,11 @@ export const stages = {
 export type Stage = keyof typeof stages
 
 export const criteria = [
-  ['compatibilidad', 'Compatibilidad industrial', 30],
-  ['necesidad', 'Necesidad del servicio', 25],
-  ['cercania', 'Cercanía geográfica', 15],
-  ['contacto', 'Calidad del contacto', 15],
-  ['recurrencia', 'Potencial de recurrencia', 15],
+  ['compatibilidad', 'Compatibilidad industrial', prospectScoreLimits.compatibilidad],
+  ['necesidad', 'Necesidad del servicio', prospectScoreLimits.necesidad],
+  ['cercania', 'Cercanía geográfica', prospectScoreLimits.cercania],
+  ['contacto', 'Calidad del contacto', prospectScoreLimits.contacto],
+  ['recurrencia', 'Potencial de recurrencia', prospectScoreLimits.recurrencia],
 ] as const
 
 type Criterion = (typeof criteria)[number][0]
