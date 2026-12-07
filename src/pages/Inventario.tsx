@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Boxes,
   CheckCircle2,
+  QrCode,
   Download,
   Minus,
   Package,
@@ -19,6 +20,7 @@ import type { LucideIcon } from 'lucide-react'
 import { FeedbackToast } from '../components/FeedbackToast'
 import { useEmpresa } from '../lib/empresa'
 import { supabase } from '../lib/supabase'
+import { findInventoryScan } from '../../shared/inventory-labels.js'
 
 type InventoryKind = 'maquina' | 'repuesto' | 'epp'
 type InventoryFilter = 'todos' | InventoryKind | 'critico'
@@ -210,32 +212,53 @@ function isCritical(item: InventoryItem) {
 }
 
 export function Inventario() {
-  const { activeEmpresaId, activeEmpresa } = useEmpresa()
+  const empresa = useEmpresa()
+  return <InventarioEmpresa key={empresa.activeEmpresaId || ''} activeEmpresaId={empresa.activeEmpresaId} activeEmpresa={empresa.activeEmpresa} />
+}
+
+function InventarioEmpresa({ activeEmpresaId, activeEmpresa }: Pick<ReturnType<typeof useEmpresa>, 'activeEmpresaId' | 'activeEmpresa'>) {
   const scannerRef = useRef<HTMLInputElement>(null)
+  const loadRequest = useRef(0)
   const [items, setItems] = useState<InventoryItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [exportingLabels, setExportingLabels] = useState(false)
   const [adjustingId, setAdjustingId] = useState('')
   const [message, setMessage] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<InventoryFilter>('todos')
-  const [highlightedId, setHighlightedId] = useState('')
+  const [scanMatch, setScanMatch] = useState<Pick<InventoryItem, 'id' | 'kind'> | null>(null)
+  const [scanError, setScanError] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   const [editingId, setEditingId] = useState('')
   const [form, setForm] = useState<InventoryForm>(emptyForm)
 
   async function load() {
-    if (!activeEmpresaId) return
+    if (!activeEmpresaId) {
+      setLoading(false)
+      return
+    }
+    const request = ++loadRequest.current
     setLoading(true)
+    setLoadError('')
     const [machinesResult, sparePartsResult, eppResult] = await Promise.all([
       supabase.from('machines').select('*').eq('empresa_id', activeEmpresaId).order('updated_at', { ascending: false }),
       supabase.from('spare_parts').select('*').eq('empresa_id', activeEmpresaId).order('updated_at', { ascending: false }),
       supabase.from('epp_items').select('*').eq('empresa_id', activeEmpresaId).order('updated_at', { ascending: false }),
     ])
 
+    if (request !== loadRequest.current) return
     const error = machinesResult.error || sparePartsResult.error || eppResult.error
-    if (error) setMessage(databaseMessage(error))
+    if (error) {
+      setItems([])
+      setScanMatch(null)
+      setScanError('')
+      setLoadError(databaseMessage(error))
+      setLoading(false)
+      return
+    }
 
     setItems([
       ...((machinesResult.data || []) as Record<string, any>[]).map(machineToItem),
@@ -247,6 +270,7 @@ export function Inventario() {
 
   useEffect(() => {
     void load()
+    return () => { loadRequest.current += 1 }
   }, [activeEmpresaId])
 
   useEffect(() => {
@@ -260,7 +284,7 @@ export function Inventario() {
     critical: items.filter(isCritical).length,
   }), [items])
 
-  const visibleItems = useMemo(() => {
+  const filteredItems = useMemo(() => {
     const query = normalize(search)
     return items.filter((item) => {
       if (filter === 'critico' && !isCritical(item)) return false
@@ -279,6 +303,17 @@ export function Inventario() {
       ].join(' ')).includes(query)
     })
   }, [filter, items, search])
+
+  const scannedItem = scanMatch ? items.find((item) => item.kind === scanMatch.kind && item.id === scanMatch.id) : undefined
+  const visibleItems = scannedItem ? [scannedItem] : filteredItems
+  const inventoryReady = !!activeEmpresaId && !loading && !loadError
+
+  function clearScan() {
+    setSearch('')
+    setScanMatch(null)
+    setScanError('')
+    scannerRef.current?.focus()
+  }
 
   function closeForm() {
     setFormOpen(false)
@@ -304,19 +339,22 @@ export function Inventario() {
   }
 
   function processScan() {
-    const scannedCode = search.trim()
-    if (!scannedCode) return
-    const exact = items.find((item) => normalize(item.code) === normalize(scannedCode))
-    if (exact) {
-      setFilter('todos')
-      setSearch(exact.code)
-      setHighlightedId(exact.id)
-      setMessage(`${exact.code}: ${exact.name}`)
-      window.setTimeout(() => document.getElementById(`inventory-${exact.kind}-${exact.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
-      return
+    if (!inventoryReady || formOpen) return
+    const scannedCode = (scannerRef.current?.value ?? search).trim()
+    const result = findInventoryScan(items, scannedCode)
+    if (result.status === 'empty') return
+    if (result.status === 'found') {
+      setScanMatch({ id: result.item.id, kind: result.item.kind })
+      setScanError('')
+      setSearch('')
+    } else {
+      setScanMatch(null)
+      setScanError(result.status === 'ambiguous'
+        ? `Código repetido: ${scannedCode}`
+        : `Sin coincidencia exacta: ${scannedCode}`)
     }
-    openNew('repuesto', scannedCode)
-    setMessage(`Código nuevo: ${scannedCode}`)
+    scannerRef.current?.focus()
+    scannerRef.current?.select()
   }
 
   async function save(event: FormEvent) {
@@ -392,6 +430,8 @@ export function Inventario() {
     if (result.error) return setMessage(databaseMessage(result.error))
     setMessage(editingId ? 'Artículo actualizado correctamente.' : 'Artículo agregado al inventario.')
     closeForm()
+    setScanMatch(null)
+    setScanError('')
     setSearch(code)
     await load()
   }
@@ -436,6 +476,24 @@ export function Inventario() {
     }
   }
 
+  async function exportLabels() {
+    if (!activeEmpresa || !inventoryReady || !visibleItems.length || exportingLabels) return
+    const request = loadRequest.current
+    setExportingLabels(true)
+    setMessage('')
+    try {
+      const { downloadInventoryLabels } = await import('../../shared/inventory-export.js')
+      const { data: { session } } = await supabase.auth.getSession()
+      if (request !== loadRequest.current) return
+      if (!session) throw new Error('Vuelve a iniciar sesión.')
+      downloadInventoryLabels(visibleItems, activeEmpresa.slug)
+    } catch (error) {
+      setMessage(`No se pudieron exportar las etiquetas. ${error instanceof Error ? error.message : 'Vuelve a intentarlo.'}`)
+    } finally {
+      setExportingLabels(false)
+    }
+  }
+
   const filters: Array<{ key: InventoryFilter; label: string }> = [
     { key: 'todos', label: 'Todo' },
     { key: 'maquina', label: 'Máquinas' },
@@ -461,12 +519,16 @@ export function Inventario() {
           <h2 className="mt-1 text-2xl font-black text-slate-950 sm:text-3xl">Inventario</h2>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={exportLabels} disabled={!inventoryReady || !visibleItems.length || saving || exportingLabels} aria-busy={exportingLabels}
+            className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-50">
+            <QrCode className="shrink-0" size={18} /> Etiquetas NIIMBOT ({visibleItems.length})
+          </button>
           <button type="button" onClick={exportInventory} disabled={!activeEmpresa || loading || saving || !!adjustingId || exporting} aria-busy={exporting}
             className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">
             {exporting ? <RefreshCw className="shrink-0 animate-spin" size={18} /> : <Download className="shrink-0" size={18} />}
             {exporting ? 'Exportando…' : 'Exportar a Excel'}
           </button>
-          <button type="button" onClick={() => openNew()} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-black text-white shadow-sm">
+          <button type="button" onClick={() => openNew()} disabled={!inventoryReady} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-black text-white shadow-sm disabled:opacity-50">
             <Plus size={19} className="shrink-0" /> Agregar artículo
           </button>
         </div>
@@ -479,20 +541,28 @@ export function Inventario() {
             <input
               ref={scannerRef}
               autoFocus
-              autoCapitalize="characters"
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={!inventoryReady || formOpen}
               value={search}
-              onChange={(event) => { setSearch(event.target.value); setHighlightedId('') }}
-              onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); processScan() } }}
+              onChange={(event) => { setSearch(event.target.value); setScanMatch(null); setScanError('') }}
+              onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); processScan() } }}
               placeholder="Escanear o buscar código"
               aria-label="Escanear o buscar código"
               className="h-12 w-full rounded-xl border border-slate-300 bg-slate-50 pl-11 pr-11 text-base font-bold text-slate-950 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-100"
             />
-            {search && <button type="button" onClick={() => { setSearch(''); setHighlightedId(''); scannerRef.current?.focus() }} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500" aria-label="Limpiar búsqueda"><X size={18} /></button>}
+            {(search || scannedItem) && <button type="button" onClick={clearScan} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500" aria-label="Limpiar lectura"><X size={18} /></button>}
           </div>
-          <button type="button" onClick={processScan} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-white" aria-label="Buscar código"><Search size={20} /></button>
+          <button type="button" onClick={processScan} disabled={!inventoryReady || formOpen} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-white disabled:opacity-50" aria-label="Buscar código"><Search size={20} /></button>
+        </div>
+        <div role="status" className="break-words text-sm font-semibold">
+          {scannedItem && <p className="mt-2 text-emerald-800">Código leído: {scannedItem.code || scannedItem.name}</p>}
+          {scanError && <p className="mt-2 text-amber-800">{scanError}</p>}
         </div>
       </section>
 
+      {inventoryReady && !scannedItem && <>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
         {summaryCards.map(({ label, value, icon: Icon }) => (
           <section key={label} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
@@ -509,14 +579,20 @@ export function Inventario() {
           </button>
         ))}
       </div>
+      </>}
 
       {loading ? (
         <section className="flex min-h-48 items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white text-slate-500"><RefreshCw className="animate-spin" size={20} /> Cargando inventario...</section>
+      ) : loadError || !activeEmpresaId ? (
+        <section className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
+          <p>{loadError ? `No se pudo cargar el inventario. ${loadError}` : 'Selecciona una empresa activa.'}</p>
+          {loadError && <button type="button" onClick={load} className="mt-2 inline-flex items-center gap-2 rounded-lg border border-red-300 px-3 py-2 font-bold"><RefreshCw size={16} /> Recargar inventario</button>}
+        </section>
       ) : visibleItems.length === 0 ? (
         <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center">
           <Package className="mx-auto text-slate-300" size={42} />
           <h3 className="mt-3 font-black text-slate-900">{items.length ? 'No hay coincidencias' : 'Inventario vacío'}</h3>
-          <button type="button" onClick={() => openNew('repuesto', search.trim())} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 font-bold text-white"><Plus size={18} /> Agregar artículo</button>
+          <button type="button" onClick={() => openNew()} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 font-bold text-white"><Plus size={18} /> Agregar artículo</button>
         </section>
       ) : (
         <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
@@ -524,7 +600,7 @@ export function Inventario() {
             const meta = kindMeta[item.kind]
             const Icon = meta.icon
             const critical = isCritical(item)
-            const highlighted = highlightedId === item.id
+            const highlighted = scannedItem === item
             return (
               <article id={`inventory-${item.kind}-${item.id}`} key={`${item.kind}-${item.id}`} className={`rounded-2xl border bg-white p-4 shadow-sm transition ${highlighted ? 'border-blue-500 ring-4 ring-blue-100' : critical ? 'border-red-200' : 'border-slate-200'}`}>
                 <div className="flex items-start gap-3">

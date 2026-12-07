@@ -1,4 +1,5 @@
 import { utils, writeFile } from 'xlsx'
+import { inventoryLabelCode } from './inventory-labels.js'
 
 const sheets = [
   {
@@ -102,9 +103,30 @@ export function buildInventoryWorkbook(rowsByTable, company) {
   return workbook
 }
 
-export function downloadInventoryWorkbook(rowsByTable, company, slug) {
+function workbookFilename(prefix, slug) {
   const safeSlug = String(slug || '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'empresa'
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santiago' }).format(new Date())
-  const workbook = buildInventoryWorkbook(rowsByTable, company)
-  writeFile(workbook, `inventario-${safeSlug}-${date}.xlsx`, { compression: true })
+  return `${prefix}-${safeSlug}-${date}.xlsx`
+}
+
+export function downloadInventoryWorkbook(rowsByTable, company, slug) {
+  writeFile(buildInventoryWorkbook(rowsByTable, company), workbookFilename('inventario', slug), { compression: true })
+}
+
+export function buildInventoryLabelWorkbook(items) {
+  const workbook = utils.book_new()
+  const kinds = { maquina: 'Maquinaria', repuesto: 'Repuestos y ruedas', epp: 'EPP y ropa' }
+  const rows = items.map((item) => {
+    const qr = inventoryLabelCode(item)
+    if (!qr) throw new Error(`Identificador de etiqueta inválido para ${item.code || item.name}.`)
+    return [qr, item.code, item.name, kinds[item.kind], item.location, item.talla, item.color].map((value) => String(value ?? ''))
+  })
+  const sheet = utils.aoa_to_sheet([['QR', 'Codigo', 'Nombre', 'Tipo', 'Ubicacion', 'Talla', 'Color'], ...rows])
+  sheet['!cols'] = [42, 18, 40, 22, 26, 12, 16].map((wch) => ({ wch }))
+  utils.book_append_sheet(workbook, sheet, 'Etiquetas')
+  return workbook
+}
+
+export function downloadInventoryLabels(items, slug) {
+  writeFile(buildInventoryLabelWorkbook(items), workbookFilename('etiquetas-niimbot', slug), { compression: true })
 }

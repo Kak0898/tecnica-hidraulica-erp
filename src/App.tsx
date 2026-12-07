@@ -6,6 +6,7 @@ import { Login } from './pages/Login';
 import { CambioClaveInicial } from './pages/CambioClaveInicial';
 import { usePermisos } from './lib/permisos';
 import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
+import { ScannerLayout } from './components/ScannerLayout';
 import { FileSpreadsheet } from 'lucide-react';
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })))
@@ -93,7 +94,8 @@ function DocumentosComerciales({ modo }: { modo: 'presupuesto' | 'cotizacion' })
 }
 
 export default function App(){
- const [page,setPage]=useState('dashboard');
+ const scannerMode = new URLSearchParams(window.location.search).get('scanner') === '1'
+ const [page,setPage]=useState(scannerMode ? 'inventario' : 'dashboard');
  const { loading, userEmail, activeEmpresa, requiresPasswordChange, refreshEmpresa } = useEmpresa()
  const { loading: permissionsLoading, hasPagePermission, firstAllowedPage } = usePermisos()
 
@@ -115,6 +117,13 @@ export default function App(){
  if (!userEmail) return <Login />
 
  if (requiresPasswordChange) return <CambioClaveInicial onComplete={refreshEmpresa} />
+
+ if (scannerMode) {
+  if (!activeEmpresa) return <ScannerLayout><SupabaseSetup /></ScannerLayout>
+  if (!hasPagePermission('inventario')) return <ScannerLayout><SinModulos /></ScannerLayout>
+
+  return <ScannerLayout><ModuleErrorBoundary section="inventario"><Suspense fallback={<CargandoModulo />}><Inventario /></Suspense></ModuleErrorBoundary></ScannerLayout>
+ }
 
  if (!activeEmpresa) {
   return <Layout page="supabase" setPage={setPage}><SupabaseSetup /></Layout>
