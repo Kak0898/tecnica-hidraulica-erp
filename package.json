@@ -27,9 +27,13 @@
     "db:seed:inventario": "node database/seed-inventario-unificado.mjs",
     "db:migrate:supabase": "node database/migrate-from-supabase.mjs",
     "storage:migrate:supabase": "node database/migrate-storage.mjs",
-    "deploy:dev": "bash deploy/update-development.sh"
+    "deploy:dev": "bash deploy/update-development.sh",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "^8.5.3",
+    "@capacitor/core": "^8.5.3",
     "@vitejs/plugin-react": "latest",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
@@ -51,6 +55,7 @@
     "zustand": "latest"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.5.3",
     "@electric-sql/pglite": "^0.5.4",
     "@tailwindcss/postcss": "latest",
     "@types/react": "^19.2.17",

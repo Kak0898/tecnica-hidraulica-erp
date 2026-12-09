@@ -75,7 +75,7 @@ function checkSession() {
   return currentSession
 }
 
-function recordSessionActivity() {
+export function recordSessionActivity() {
   if (!checkSession()) return
   const now = Date.now()
   if (now - Number(window.localStorage.getItem(ACTIVITY_KEY)) >= 1000) {

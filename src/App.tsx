@@ -94,7 +94,8 @@ function DocumentosComerciales({ modo }: { modo: 'presupuesto' | 'cotizacion' })
 }
 
 export default function App(){
- const scannerMode = new URLSearchParams(window.location.search).get('scanner') === '1'
+ const params = new URLSearchParams(window.location.search)
+ const scannerMode = params.get('scanner') === '1'
  const [page,setPage]=useState(scannerMode ? 'inventario' : 'dashboard');
  const { loading, userEmail, activeEmpresa, requiresPasswordChange, refreshEmpresa } = useEmpresa()
  const { loading: permissionsLoading, hasPagePermission, firstAllowedPage } = usePermisos()
@@ -122,7 +123,7 @@ export default function App(){
   if (!activeEmpresa) return <ScannerLayout><SupabaseSetup /></ScannerLayout>
   if (!hasPagePermission('inventario')) return <ScannerLayout><SinModulos /></ScannerLayout>
 
-  return <ScannerLayout><ModuleErrorBoundary section="inventario"><Suspense fallback={<CargandoModulo />}><Inventario /></Suspense></ModuleErrorBoundary></ScannerLayout>
+  return <ScannerLayout><ModuleErrorBoundary section="inventario"><Suspense fallback={<CargandoModulo />}><Inventario nativeScanner={params.get('nativeScanner') === '1'} /></Suspense></ModuleErrorBoundary></ScannerLayout>
  }
 
  if (!activeEmpresa) {

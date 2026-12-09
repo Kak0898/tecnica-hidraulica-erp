@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Boxes,
@@ -19,7 +19,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { FeedbackToast } from '../components/FeedbackToast'
 import { useEmpresa } from '../lib/empresa'
-import { supabase } from '../lib/supabase'
+import { recordSessionActivity, supabase } from '../lib/supabase'
 import { findInventoryScan } from '../../shared/inventory-labels.js'
 
 type InventoryKind = 'maquina' | 'repuesto' | 'epp'
@@ -211,12 +211,12 @@ function isCritical(item: InventoryItem) {
   return item.stock !== null && item.minStock !== null && item.stock <= item.minStock
 }
 
-export function Inventario() {
+export function Inventario({ nativeScanner = false }: { nativeScanner?: boolean } = {}) {
   const empresa = useEmpresa()
-  return <InventarioEmpresa key={empresa.activeEmpresaId || ''} activeEmpresaId={empresa.activeEmpresaId} activeEmpresa={empresa.activeEmpresa} />
+  return <InventarioEmpresa key={empresa.activeEmpresaId || ''} activeEmpresaId={empresa.activeEmpresaId} activeEmpresa={empresa.activeEmpresa} nativeScanner={nativeScanner} />
 }
 
-function InventarioEmpresa({ activeEmpresaId, activeEmpresa }: Pick<ReturnType<typeof useEmpresa>, 'activeEmpresaId' | 'activeEmpresa'>) {
+function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pick<ReturnType<typeof useEmpresa>, 'activeEmpresaId' | 'activeEmpresa'> & { nativeScanner: boolean }) {
   const scannerRef = useRef<HTMLInputElement>(null)
   const loadRequest = useRef(0)
   const [items, setItems] = useState<InventoryItem[]>([])
@@ -338,11 +338,15 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa }: Pick<ReturnType<t
     setFormOpen(true)
   }
 
-  function processScan() {
+  const processScan = useCallback((value: string, fromNative = false) => {
     if (!inventoryReady || formOpen) return
-    const scannedCode = (scannerRef.current?.value ?? search).trim()
+    const scannedCode = value.trim()
+    if (!scannedCode || scannedCode.length > 512) return
+    if (fromNative) {
+      recordSessionActivity()
+      setSearch('')
+    }
     const result = findInventoryScan(items, scannedCode)
-    if (result.status === 'empty') return
     if (result.status === 'found') {
       setScanMatch({ id: result.item.id, kind: result.item.kind })
       setScanError('')
@@ -355,7 +359,22 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa }: Pick<ReturnType<t
     }
     scannerRef.current?.focus()
     scannerRef.current?.select()
-  }
+  }, [formOpen, inventoryReady, items])
+
+  useEffect(() => {
+    if (!nativeScanner || !inventoryReady || formOpen) return
+    const onScan = (event: Event) => {
+      const received = (event as CustomEvent<unknown>).detail
+      if (typeof received === 'string' && !document.hidden) processScan(received, true)
+    }
+    const onResume = () => scannerRef.current?.focus({ preventScroll: true })
+    window.addEventListener('th-inventory-scan', onScan)
+    window.addEventListener('th-inventory-resume', onResume)
+    return () => {
+      window.removeEventListener('th-inventory-scan', onScan)
+      window.removeEventListener('th-inventory-resume', onResume)
+    }
+  }, [formOpen, inventoryReady, nativeScanner, processScan])
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -510,14 +529,14 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa }: Pick<ReturnType<t
   ]
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 sm:space-y-6">
+    <div className={`mx-auto max-w-7xl ${nativeScanner ? 'flex flex-col gap-3' : 'space-y-4 sm:space-y-6'}`}>
       <FeedbackToast message={message} onClose={() => setMessage('')} />
 
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        {!nativeScanner && <div>
           <p className="text-xs font-black uppercase text-blue-700">{activeEmpresa?.nombre || 'Empresa activa'}</p>
           <h2 className="mt-1 text-2xl font-black text-slate-950 sm:text-3xl">Inventario</h2>
-        </div>
+        </div>}
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={exportLabels} disabled={!inventoryReady || !visibleItems.length || saving || exportingLabels} aria-busy={exportingLabels}
             className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-50">
@@ -534,7 +553,7 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa }: Pick<ReturnType<t
         </div>
       </header>
 
-      <section className="sticky top-16 z-20 rounded-2xl border border-slate-200 bg-white p-3 shadow-lg shadow-slate-950/5 lg:static lg:p-4">
+      <section className={`sticky top-16 z-20 rounded-2xl border border-slate-200 bg-white p-3 shadow-lg shadow-slate-950/5 lg:static lg:p-4 ${nativeScanner ? 'order-first' : ''}`}>
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
             <ScanLine className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-blue-600" size={21} />
@@ -543,22 +562,24 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa }: Pick<ReturnType<t
               autoFocus
               autoCapitalize="none"
               autoComplete="off"
+              enterKeyHint="search"
               spellCheck={false}
               disabled={!inventoryReady || formOpen}
               value={search}
               onChange={(event) => { setSearch(event.target.value); setScanMatch(null); setScanError('') }}
-              onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); processScan() } }}
+              onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); processScan(event.currentTarget.value) } }}
               placeholder="Escanear o buscar código"
               aria-label="Escanear o buscar código"
               className="h-12 w-full rounded-xl border border-slate-300 bg-slate-50 pl-11 pr-11 text-base font-bold text-slate-950 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-100"
             />
             {(search || scannedItem) && <button type="button" onClick={clearScan} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500" aria-label="Limpiar lectura"><X size={18} /></button>}
           </div>
-          <button type="button" onClick={processScan} disabled={!inventoryReady || formOpen} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-white disabled:opacity-50" aria-label="Buscar código"><Search size={20} /></button>
+          <button type="button" onClick={() => processScan(scannerRef.current?.value ?? search)} disabled={!inventoryReady || formOpen} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-white disabled:opacity-50" aria-label="Buscar código"><Search size={20} /></button>
         </div>
         <div role="status" className="break-words text-sm font-semibold">
           {scannedItem && <p className="mt-2 text-emerald-800">Código leído: {scannedItem.code || scannedItem.name}</p>}
           {scanError && <p className="mt-2 text-amber-800">{scanError}</p>}
+          {nativeScanner && inventoryReady && !formOpen && !scannedItem && !scanError && <p className="mt-2 text-slate-600">Listo para escanear</p>}
         </div>
       </section>
 
