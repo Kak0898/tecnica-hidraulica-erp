@@ -14,6 +14,8 @@
 
 La función directa se desarrolló para la **B1 estándar**; no se habilita para B1 Pro ni otros modelos. Se mantiene el flujo desde Excel como alternativa de impresión.
 
+La B1 elegida queda guardada en el SmartPDA. Cerrar una etiqueta no corta la conexión. Al abrir la siguiente etiqueta o intentar imprimir, TH Inventario intenta recuperar la conexión si hace falta; no reenvía automáticamente una impresión sin confirmar. **Olvidar impresora** libera la conexión y permite elegir otra. No se cambia el apagado automático de la B1.
+
 ## Primera etiqueta
 
 1. En TH Control, entra en **Inventario** con la empresa correcta. Busca un solo artículo por nombre, código o número de serie. Comprueba que el botón diga **Etiquetas NIIMBOT (1)** y descarga el Excel.

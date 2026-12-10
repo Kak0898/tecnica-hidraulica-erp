@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { detectedLabelSize, drawInventoryLabel, suggestedLabelSize, validLabelSize } from '../shared/inventory-print.js'
+import { detectedLabelSize, drawInventoryLabel, readPrinterChoice, suggestedLabelSize, validLabelSize } from '../shared/inventory-print.js'
 
 const item = { id: '9e3f6abc-8578-4578-a4ce-e2b3ae0e605b', kind: 'maquina', code: '0007', name: 'Grúa horquilla eléctrica' }
+
+test('a saved Android BLE choice contains only an address and display name', () => {
+  assert.equal(readPrinterChoice(null), null)
+  assert.equal(readPrinterChoice('{bad json'), null)
+  assert.equal(readPrinterChoice('{"deviceId":"otro dispositivo"}'), null)
+  assert.deepEqual(readPrinterChoice('{"deviceId":"01:ab:23:cd:45:ef","name":" B1 TH ","extra":1}'), {
+    deviceId: '01:AB:23:CD:45:EF', name: 'B1 TH',
+  })
+  assert.deepEqual(readPrinterChoice('{"deviceId":"01:AB:23:CD:45:EF"}'), { deviceId: '01:AB:23:CD:45:EF', name: 'NIIMBOT B1' })
+})
 
 test('paper dimensions require reliable, plausible values and never fall back silently', () => {
   assert.equal(detectedLabelSize(), null)

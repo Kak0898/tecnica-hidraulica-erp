@@ -1,22 +1,39 @@
-import { useEffect, useRef, useState } from 'react'
-import { Bluetooth, Printer, RefreshCw, X } from 'lucide-react'
-import { drawInventoryLabel, suggestedLabelSize, validLabelSize, type LabelSize, type PrintableInventoryItem } from '../../shared/inventory-print.js'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { Bluetooth, Printer, RefreshCw, Unlink, X } from 'lucide-react'
+import { drawInventoryLabel, readPrinterChoice, suggestedLabelSize, validLabelSize, type LabelSize, type PrintableInventoryItem, type PrinterChoice } from '../../shared/inventory-print.js'
 import type { InventoryPrinter } from '../lib/niimbot'
 
 const presets = [suggestedLabelSize, { width: 40, height: 30 }, { width: 40, height: 20 }, { width: 30, height: 20 }]
+const printerKey = 'th_inventory_b1'
 
-export function InventoryPrintDialog({ item, onClose }: { item: PrintableInventoryItem; onClose: () => void }) {
+function storedPrinter() {
+  try { return readPrinterChoice(window.localStorage.getItem(printerKey)) }
+  catch { return null }
+}
+
+function storePrinter(printer: PrinterChoice | null) {
+  try {
+    if (printer) window.localStorage.setItem(printerKey, JSON.stringify(printer))
+    else window.localStorage.removeItem(printerKey)
+  } catch { /* An active connection can still be used without storage. */ }
+}
+
+export function InventoryPrintDialog({ item, clientRef, onClose }: {
+  item: PrintableInventoryItem; clientRef: RefObject<InventoryPrinter | null>; onClose: () => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const preview = useRef<HTMLCanvasElement>(null)
-  const client = useRef<InventoryPrinter | null>(null)
   const mounted = useRef(false)
   const [printer, setPrinter] = useState('')
+  const [remembered, setRemembered] = useState(storedPrinter)
+  const [observedClient, setObservedClient] = useState(() => clientRef.current)
   const [size, setSize] = useState<LabelSize>(suggestedLabelSize)
   const [custom, setCustom] = useState(false)
   const [detected, setDetected] = useState<LabelSize | null>(null)
   const [copies, setCopies] = useState(1)
   const [testPrinted, setTestPrinted] = useState(false)
   const [busy, setBusy] = useState<'connect' | 'print' | ''>('')
+  const operation = useRef(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [previewError, setPreviewError] = useState('')
@@ -30,15 +47,28 @@ export function InventoryPrintDialog({ item, onClose }: { item: PrintableInvento
     mounted.current = true
     const node = dialog.current
     node?.showModal()
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled && (clientRef.current?.isConnected() || remembered)) void connect(remembered)
+    })
     return () => {
+      cancelled = true
       mounted.current = false
       node?.close()
-      const printer = client.current
-      client.current = null
-      printer?.removeAllListeners()
-      void printer?.disconnect()
     }
   }, [])
+
+  useEffect(() => {
+    if (!observedClient) return
+    const disconnected = () => {
+      setPrinter('')
+      setDetected(null)
+      setCopies(1)
+      setTestPrinted(false)
+    }
+    observedClient.on('disconnect', disconnected)
+    return () => { observedClient.off('disconnect', disconnected) }
+  }, [observedClient])
 
   useEffect(() => {
     if (!preview.current || !validSize) return
@@ -57,56 +87,105 @@ export function InventoryPrintDialog({ item, onClose }: { item: PrintableInvento
     setStatus('')
   }
 
-  async function connect() {
-    if (busy) return
+  async function ensureConnection(saved: PrinterChoice | null, refresh = false) {
+    let instance = clientRef.current
+    if (!instance) {
+      const { InventoryPrinter } = await import('../lib/niimbot')
+      if (!mounted.current) throw new Error('Inventario está cerrado.')
+      instance = clientRef.current = new InventoryPrinter()
+      setObservedClient(instance)
+    }
+    const alreadyConnected = instance.isConnected()
+    if (!alreadyConnected) await instance.connect(saved)
+    if (!mounted.current || !instance.isConnected()) throw new Error('Se perdió la conexión con la B1.')
+    const paper = alreadyConnected && refresh ? await instance.refreshLabelSize() : instance.readLabelSize()
+    if (!mounted.current || !instance.isConnected()) throw new Error('Se perdió la conexión con la B1.')
+    const choice = instance.getChoice()
+    if (choice) {
+      setPrinter(choice.name)
+      setRemembered(choice)
+      storePrinter(choice)
+    }
+    setDetected(paper)
+    return { instance, paper }
+  }
+
+  async function connect(saved: PrinterChoice | null) {
+    if (operation.current) return
+    operation.current = true
     setBusy('connect')
     setError('')
     setStatus('')
     try {
-      const { InventoryPrinter } = await import('../lib/niimbot')
-      if (!mounted.current) return
-      const instance = new InventoryPrinter()
-      client.current = instance
-      instance.on('disconnect', () => {
-        setPrinter('')
-        setDetected(null)
-        setCopies(1)
-        setTestPrinted(false)
-      })
-      const { deviceName } = await instance.connect()
-      if (mounted.current && client.current === instance) {
-        const paper = instance.readLabelSize()
-        if (!mounted.current || client.current !== instance || !instance.isConnected()) return
-        setPrinter(deviceName || 'NIIMBOT B1')
-        setDetected(paper)
-        if (paper) {
-          selectSize(paper)
-          setCustom(false)
-        }
-      } else {
-        await instance.disconnect()
+      const { paper } = await ensureConnection(saved, true)
+      if (paper) {
+        selectSize(paper)
+        setCustom(false)
       }
     } catch (error) {
-      if (mounted.current) setError(error instanceof Error ? error.message : 'No se pudo conectar con la B1.')
+      if (mounted.current) setError(saved
+        ? 'No se pudo reconectar a la B1 guardada. Verifica que esté encendida y cerca.'
+        : error instanceof Error ? error.message : 'No se pudo conectar con la B1.')
     } finally {
+      operation.current = false
+      if (mounted.current) setBusy('')
+    }
+  }
+
+  async function forget() {
+    if (operation.current) return
+    operation.current = true
+    setBusy('connect')
+    storePrinter(null)
+    setRemembered(null)
+    setError('')
+    setStatus('')
+    try { await clientRef.current?.disconnect() }
+    finally {
+      operation.current = false
       if (mounted.current) setBusy('')
     }
   }
 
   async function print() {
-    if (busy || !client.current?.isConnected() || !preview.current || !validSize || previewError) return
+    if (operation.current || (!printer && !remembered) || !preview.current || !validSize || previewError) return
+    operation.current = true
     setBusy('print')
     setStatus('')
     setError('')
+    let dispatched = false
     try {
-      await client.current.printLabel(preview.current, copies)
+      let instance = clientRef.current
+      if (!instance?.isConnected()) {
+        const connection = await ensureConnection(remembered)
+        instance = connection.instance
+        const paper = connection.paper
+        if (paper && (paper.width !== size.width || paper.height !== size.height)) {
+          selectSize(paper)
+          setCustom(false)
+          setStatus('La B1 informó otra medida. Revisa la vista previa antes de imprimir.')
+          return
+        }
+        if (!paper && copies > 1) {
+          setCopies(1)
+          setTestPrinted(false)
+          setStatus('Medida sin confirmar tras reconectar. Imprime primero una etiqueta de prueba.')
+          return
+        }
+      }
+      if (!mounted.current || !preview.current) return
+      dispatched = true
+      await instance.printLabel(preview.current, copies)
       if (mounted.current) {
         setTestPrinted(true)
         setStatus(copies === 1 ? 'La B1 confirmó una etiqueta.' : `La B1 confirmó ${copies} etiquetas.`)
       }
     } catch {
-      if (mounted.current) setError('La B1 no confirmó la impresión. Revisa el papel y la salida antes de volver a imprimir.')
+      if (mounted.current) setError(dispatched
+        ? 'La B1 no confirmó la impresión. Revisa el papel y la salida antes de volver a imprimir.'
+        : 'No se pudo reconectar a la B1. Enciéndela y vuelve a intentar.')
     } finally {
+      operation.current = false
       if (mounted.current) setBusy('')
     }
   }
@@ -147,15 +226,19 @@ export function InventoryPrintDialog({ item, onClose }: { item: PrintableInvento
       </label>}
 
       <div className="mt-3 flex items-center justify-between gap-2 text-sm">
-        <p className="min-w-0 break-words font-semibold" role="status">{printer || 'Impresora desconectada'}</p>
-        <button type="button" disabled={!!busy} onClick={() => printer ? void client.current?.disconnect() : void connect()}
-          className="flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-300 px-2 font-semibold disabled:opacity-40">
-          <Bluetooth size={16} />{busy === 'connect' ? 'Buscando…' : printer ? 'Desconectar' : 'Conectar B1'}
-        </button>
+        <p className="min-w-0 break-words font-semibold" role="status">{printer ? `${printer} · Conectada` : remembered ? `${remembered.name} · Guardada` : 'Impresora desconectada'}</p>
+        <div className="flex shrink-0 gap-1.5">
+          {!printer && <button type="button" disabled={!!busy} onClick={() => void connect(remembered)}
+            className="flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-2 font-semibold disabled:opacity-40">
+            <Bluetooth size={16} />{busy === 'connect' ? 'Conectando…' : remembered ? 'Reconectar' : 'Conectar B1'}
+          </button>}
+          {remembered && <button type="button" disabled={!!busy} onClick={() => void forget()} aria-label="Olvidar impresora" title="Olvidar impresora"
+            className="grid size-10 place-items-center rounded-lg border border-slate-300 disabled:opacity-40"><Unlink size={16} /></button>}
+        </div>
       </div>
       {(error || previewError || !validSize) && <p className="mt-2 break-words text-sm text-red-700" role="alert">{error || previewError || 'Usa 20 a 50 mm de ancho y 20 a 200 mm de alto.'}</p>}
       {status && <p className="mt-2 text-sm text-emerald-700" role="status">{status}</p>}
-      <button type="button" disabled={!!busy || !printer || !validSize || !!previewError || !Number.isInteger(copies) || copies < 1 || copies > 10} onClick={print}
+      <button type="button" disabled={!!busy || (!printer && !remembered) || !validSize || !!previewError || !Number.isInteger(copies) || copies < 1 || copies > 10} onClick={print}
         className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-2 text-sm font-bold text-white disabled:opacity-45">
         {busy === 'print' ? <RefreshCw className="animate-spin" size={18} /> : <Printer size={18} />}
         {busy === 'print' ? 'Imprimiendo…' : !measured && !testPrinted ? 'Imprimir etiqueta de prueba' : 'Imprimir'}

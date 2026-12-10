@@ -21,6 +21,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { FeedbackToast } from '../components/FeedbackToast'
 import { InventoryPrintDialog } from '../components/InventoryPrintDialog'
+import type { InventoryPrinter } from '../lib/niimbot'
 import { useEmpresa } from '../lib/empresa'
 import { recordSessionActivity, supabase } from '../lib/supabase'
 import { findInventoryScan } from '../../shared/inventory-labels.js'
@@ -238,7 +239,14 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
   const [editingId, setEditingId] = useState('')
   const [form, setForm] = useState<InventoryForm>(emptyForm)
   const [printItem, setPrintItem] = useState<InventoryItem | null>(null)
+  const printerRef = useRef<InventoryPrinter | null>(null)
   const canPrint = nativeScanner && Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('BluetoothLe')
+
+  useEffect(() => () => {
+    const printer = printerRef.current
+    printerRef.current = null
+    void printer?.dispose()
+  }, [])
 
   async function load() {
     if (!activeEmpresaId) {
@@ -669,7 +677,7 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
         </div>
       )}
 
-      {printItem && <InventoryPrintDialog item={printItem} onClose={() => setPrintItem(null)} />}
+      {printItem && <InventoryPrintDialog item={printItem} clientRef={printerRef} onClose={() => setPrintItem(null)} />}
 
       {formOpen && (
         <div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-950/70 p-0 backdrop-blur-sm sm:p-6">

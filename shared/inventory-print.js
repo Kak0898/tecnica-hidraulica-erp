@@ -3,6 +3,17 @@ import { inventoryLabelCode } from './inventory-labels.js'
 
 export const suggestedLabelSize = { width: 50, height: 30 }
 
+export function readPrinterChoice(raw) {
+  try {
+    const value = JSON.parse(raw || 'null')
+    if (typeof value?.deviceId !== 'string' || !/^(?:[\dA-F]{2}:){5}[\dA-F]{2}$/i.test(value.deviceId)) return null
+    const name = typeof value.name === 'string' ? value.name.trim().slice(0, 80) : ''
+    return { deviceId: value.deviceId.toUpperCase(), name: name || 'NIIMBOT B1' }
+  } catch {
+    return null
+  }
+}
+
 export function validLabelSize(width, height) {
   return Number.isInteger(width) && width >= 20 && width <= 50
     && Number.isInteger(height) && height >= 20 && height <= 200
