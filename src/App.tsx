@@ -115,7 +115,7 @@ export default function App(){
   </div>
  }
 
- if (!userEmail) return <Login />
+ if (!userEmail) return <Login scannerMode={scannerMode} />
 
  if (requiresPasswordChange) return <CambioClaveInicial onComplete={refreshEmpresa} />
 

@@ -4,7 +4,7 @@ import { useEmpresa } from '../lib/empresa'
 import { supabase } from '../lib/supabase'
 
 export function ScannerLayout({ children }: { children: ReactNode }) {
-  const { empresas, activeEmpresa, activeEmpresaId, setEmpresaActiva } = useEmpresa()
+  const { empresas, activeEmpresa, activeEmpresaId, setEmpresaActiva, userName, userEmail } = useEmpresa()
 
   return (
     <div className="min-h-screen bg-[#f4f7fb]">
@@ -14,7 +14,7 @@ export function ScannerLayout({ children }: { children: ReactNode }) {
             <ScanLine size={22} />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-black text-slate-950">TH Inventario</p>
+            <p className="truncate text-sm font-black text-slate-950" title={userEmail}>{userName || userEmail || 'TH Inventario'}</p>
             {empresas.length > 1 ? (
               <select
                 aria-label="Empresa activa"
@@ -34,8 +34,8 @@ export function ScannerLayout({ children }: { children: ReactNode }) {
             type="button"
             onClick={() => void supabase.auth.signOut()}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600"
-            aria-label="Cerrar sesión"
-            title="Cerrar sesión"
+            aria-label="Cambiar operador"
+            title="Cambiar operador"
           >
             <LogOut size={19} />
           </button>

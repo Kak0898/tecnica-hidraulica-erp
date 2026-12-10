@@ -1,5 +1,10 @@
 # Etiquetado de inventario con NIIMBOT B1
 
+## Operadores del SmartPDA
+
+- En **Usuarios y permisos**, usa **Perfil Solo inventario** al crear una cuenta personal. Puedes seleccionar la **Ficha laboral vinculada** para tomar su nombre. Si la persona ya tiene cuenta, habilita el módulo **Inventario** en su acceso actual sin reemplazar los demás permisos.
+- En el primer ingreso desde el SmartPDA, marca **Recordar operador en este equipo**. Se guardan solo el nombre y el correo en el dispositivo. Para entregar el SmartPDA a otra persona, toca **Cambiar operador** y elige su nombre: cada persona sigue ingresando su propia contraseña.
+
 ## Impresión directa desde la APK
 
 1. En **TH Inventario 1.2** con Tailscale conectado, abre una ficha y toca su icono de impresora.

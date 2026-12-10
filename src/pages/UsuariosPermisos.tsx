@@ -22,6 +22,7 @@ type PersonOption = { id: string; nombre: string; usuario_id?: string | null }
 const assignableModules = MODULE_GROUPS.flatMap((group) => group.modules.map((module) => module.key))
 
 const presets: Array<{ label: string; modules: ModuleKey[] }> = [
+  { label: 'Solo inventario', modules: ['inventario'] },
   { label: 'RR.HH. y pagos', modules: ['rrhh_personas', 'rrhh_contratos', 'rrhh_ausencias', 'rrhh_documentos', 'personas_pagos'] },
   { label: 'Comercial', modules: ['dashboard', 'clientes', 'presupuestos', 'cotizaciones', 'ordenes_compra', 'comprobantes_comisiones', 'publicaciones', 'crm', 'whatsapp'] },
   { label: 'Operaciones', modules: ['dashboard', 'ordenes', 'maquinaria', 'repuestos', 'epp_ropa', 'documentos_empresa', 'auditorias', 'importar_excel'] },
@@ -157,6 +158,15 @@ export function UsuariosPermisos() {
     setSelected(new Set(user.modulos))
     setLinkedPersonId(user.persona_id || '')
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function selectLinkedPerson(personId: string) {
+    if (!editingUser) {
+      const previousName = people.find((person) => person.id === linkedPersonId)?.nombre
+      const name = people.find((person) => person.id === personId)?.nombre
+      if (name && (!fullName.trim() || fullName === previousName)) setFullName(name)
+    }
+    setLinkedPersonId(personId)
   }
 
   function openCredentials(user: UserAccess) {
@@ -396,7 +406,7 @@ export function UsuariosPermisos() {
 
         {!editingUser && <div className="mt-4 grid gap-3 lg:grid-cols-2"><label className="text-sm font-bold text-slate-700">Contraseña temporal<div className="relative mt-2"><KeyRound className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} /><input type={showPassword ? 'text' : 'password'} value={temporaryPassword} onChange={(event) => setTemporaryPassword(event.target.value)} autoComplete="new-password" placeholder="Mínimo 8 caracteres" className="w-full rounded-xl border border-slate-300 py-3 pl-11 pr-12 font-normal text-slate-950" /><button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Ocultar contraseña temporal' : 'Mostrar contraseña temporal'} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400">{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label><div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900"><b>Primer ingreso:</b> entrega esta contraseña de forma privada. El sistema obligará al usuario a crear una nueva antes de entrar.</div></div>}
 
-        <label className="mt-4 block text-sm font-bold text-slate-700">Ficha laboral vinculada <span className="font-normal text-slate-500">(opcional)</span><select value={linkedPersonId} onChange={(event) => setLinkedPersonId(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-300 bg-white p-3 font-normal text-slate-950"><option value="">Sin ficha vinculada</option>{people.map((person) => <option key={person.id} value={person.id} disabled={Boolean(person.usuario_id && person.usuario_id !== editingUser?.user_id)}>{person.nombre}{person.usuario_id && person.usuario_id !== editingUser?.user_id ? ' · ya vinculada' : ''}</option>)}</select><span className="mt-1 block text-xs font-normal text-slate-500">Esto permite relacionar el acceso al sistema con contratos, ausencias, documentos y remuneraciones de la misma persona.</span></label>
+        <label className="mt-4 block text-sm font-bold text-slate-700">Ficha laboral vinculada <span className="font-normal text-slate-500">(opcional)</span><select value={linkedPersonId} onChange={(event) => selectLinkedPerson(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-300 bg-white p-3 font-normal text-slate-950"><option value="">Sin ficha vinculada</option>{people.map((person) => <option key={person.id} value={person.id} disabled={Boolean(person.usuario_id && person.usuario_id !== editingUser?.user_id)}>{person.nombre}{person.usuario_id && person.usuario_id !== editingUser?.user_id ? ' · ya vinculada' : ''}</option>)}</select><span className="mt-1 block text-xs font-normal text-slate-500">Esto permite relacionar el acceso al sistema con contratos, ausencias, documentos y remuneraciones de la misma persona.</span></label>
 
         {editingOwner && <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm font-semibold text-blue-900">El propietario conserva acceso completo y no puede limitarse.</div>}
         {role === 'admin' && !editingOwner && <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm font-semibold text-blue-900">Los administradores tienen acceso a todas las secciones y pueden administrar otros usuarios.</div>}
