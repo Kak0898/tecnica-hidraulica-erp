@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="18" android:translateY="18">
+        <path android:pathData="M12,22 V17 Q12,12 17,12 H22 M50,12 H55 Q60,12 60,17 V22 M60,50 V55 Q60,60 55,60 H50 M22,60 H17 Q12,60 12,55 V50"
+            android:strokeColor="@color/th_inventory_frame" android:strokeWidth="3.4" android:strokeLineCap="round" />
+        <path android:pathData="M16,25 H35 V30 H28.5 V48 H22.5 V30 H16 Z M38,25 H44 V33.5 H50 V25 H56 V48 H50 V39 H44 V48 H38 Z"
+            android:fillColor="@color/th_inventory_gold" />
+    </group>
+</vector>

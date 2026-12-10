@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="th_inventory_surface">#151A22</color>
+    <color name="th_inventory_gold">#FFC247</color>
+    <color name="th_inventory_frame">#F2F5F8</color>
+</resources>
