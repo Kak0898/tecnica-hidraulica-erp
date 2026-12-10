@@ -19,6 +19,16 @@ const config: CapacitorConfig = {
     webContentsDebuggingEnabled: false,
     backgroundColor: '#f4f7fb',
   },
+  plugins: {
+    BluetoothLe: {
+      displayStrings: {
+        scanning: 'Buscando impresoras…',
+        cancel: 'Cancelar',
+        availableDevices: 'Impresoras disponibles',
+        noDeviceFound: 'No se encontró la B1',
+      },
+    },
+  },
 }
 
 export default config

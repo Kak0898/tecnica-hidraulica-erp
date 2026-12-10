@@ -1,5 +1,14 @@
 # Etiquetado de inventario con NIIMBOT B1
 
+## Impresión directa desde la APK
+
+1. En **TH Inventario 1.2** con Tailscale conectado, abre una ficha y toca su icono de impresora.
+2. Enciende la B1, toca **Conectar B1** en el diálogo y elige la impresora. Otorga permiso Bluetooth; en Android 11 o anterior, el sistema puede pedir ubicación para detectar dispositivos cercanos. Si la B1 ya está conectada a NIIMBOT en otro equipo, desconéctala allí primero.
+3. Revisa la vista previa. Cuando el firmware entrega una medida válida, aparece como informada por la impresora. Sin esa lectura, **50 × 30 mm** es solo la medida sugerida del rollo estándar. Elige otra medida si corresponde y haz primero una prueba de una etiqueta. El rango de la plantilla es de 20 a 50 mm de ancho y de 20 a 200 mm de alto.
+4. Escanea la etiqueta de prueba antes de imprimir más. La APK permite hasta 10 copias de la misma ficha. Para lotes de artículos distintos, usa el Excel en el navegador y la app NIIMBOT.
+
+La función directa se desarrolló para la **B1 estándar**; no se habilita para B1 Pro ni otros modelos. Se mantiene el flujo desde Excel como alternativa de impresión.
+
 ## Primera etiqueta
 
 1. En TH Control, entra en **Inventario** con la empresa correcta. Busca un solo artículo por nombre, código o número de serie. Comprueba que el botón diga **Etiquetas NIIMBOT (1)** y descarga el Excel.

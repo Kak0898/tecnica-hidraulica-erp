@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
 import {
   AlertTriangle,
   Boxes,
@@ -9,6 +10,7 @@ import {
   Package,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   ScanLine,
   Search,
@@ -18,6 +20,7 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { FeedbackToast } from '../components/FeedbackToast'
+import { InventoryPrintDialog } from '../components/InventoryPrintDialog'
 import { useEmpresa } from '../lib/empresa'
 import { recordSessionActivity, supabase } from '../lib/supabase'
 import { findInventoryScan } from '../../shared/inventory-labels.js'
@@ -234,6 +237,8 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
   const [formOpen, setFormOpen] = useState(false)
   const [editingId, setEditingId] = useState('')
   const [form, setForm] = useState<InventoryForm>(emptyForm)
+  const [printItem, setPrintItem] = useState<InventoryItem | null>(null)
+  const canPrint = nativeScanner && Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('BluetoothLe')
 
   async function load() {
     if (!activeEmpresaId) {
@@ -274,8 +279,8 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
   }, [activeEmpresaId])
 
   useEffect(() => {
-    if (!formOpen) scannerRef.current?.focus()
-  }, [formOpen, loading])
+    if (!formOpen && !printItem) scannerRef.current?.focus()
+  }, [formOpen, loading, printItem])
 
   const summary = useMemo(() => ({
     references: items.length,
@@ -339,7 +344,7 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
   }
 
   const processScan = useCallback((value: string, fromNative = false) => {
-    if (!inventoryReady || formOpen) return
+    if (!inventoryReady || formOpen || printItem) return
     const scannedCode = value.trim()
     if (!scannedCode || scannedCode.length > 512) return
     if (fromNative) {
@@ -359,10 +364,10 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
     }
     scannerRef.current?.focus()
     scannerRef.current?.select()
-  }, [formOpen, inventoryReady, items])
+  }, [formOpen, inventoryReady, items, printItem])
 
   useEffect(() => {
-    if (!nativeScanner || !inventoryReady || formOpen) return
+    if (!nativeScanner || !inventoryReady || formOpen || printItem) return
     const onScan = (event: Event) => {
       const received = (event as CustomEvent<unknown>).detail
       if (typeof received === 'string' && !document.hidden) processScan(received, true)
@@ -374,7 +379,7 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
       window.removeEventListener('th-inventory-scan', onScan)
       window.removeEventListener('th-inventory-resume', onResume)
     }
-  }, [formOpen, inventoryReady, nativeScanner, processScan])
+  }, [formOpen, inventoryReady, nativeScanner, printItem, processScan])
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -564,7 +569,7 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
               autoComplete="off"
               enterKeyHint="search"
               spellCheck={false}
-              disabled={!inventoryReady || formOpen}
+              disabled={!inventoryReady || formOpen || !!printItem}
               value={search}
               onChange={(event) => { setSearch(event.target.value); setScanMatch(null); setScanError('') }}
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); processScan(event.currentTarget.value) } }}
@@ -574,12 +579,12 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
             />
             {(search || scannedItem) && <button type="button" onClick={clearScan} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500" aria-label="Limpiar lectura"><X size={18} /></button>}
           </div>
-          <button type="button" onClick={() => processScan(scannerRef.current?.value ?? search)} disabled={!inventoryReady || formOpen} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-white disabled:opacity-50" aria-label="Buscar código"><Search size={20} /></button>
+          <button type="button" onClick={() => processScan(scannerRef.current?.value ?? search)} disabled={!inventoryReady || formOpen || !!printItem} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-950 text-white disabled:opacity-50" aria-label="Buscar código"><Search size={20} /></button>
         </div>
         <div role="status" className="break-words text-sm font-semibold">
           {scannedItem && <p className="mt-2 text-emerald-800">Código leído: {scannedItem.code || scannedItem.name}</p>}
           {scanError && <p className="mt-2 text-amber-800">{scanError}</p>}
-          {nativeScanner && inventoryReady && !formOpen && !scannedItem && !scanError && <p className="mt-2 text-slate-600">Listo para escanear</p>}
+          {nativeScanner && inventoryReady && !formOpen && !printItem && !scannedItem && !scanError && <p className="mt-2 text-slate-600">Listo para escanear</p>}
         </div>
       </section>
 
@@ -629,7 +634,10 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0"><p className="truncate font-mono text-xs font-black text-blue-700">{item.code}</p><h3 className="mt-0.5 break-words text-base font-black text-slate-950">{item.name}</h3></div>
-                      <button type="button" onClick={() => openEdit(item)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600" aria-label={`Editar ${item.name}`}><Pencil size={17} /></button>
+                      <div className="flex shrink-0 gap-1.5">
+                        {canPrint && <button type="button" onClick={() => setPrintItem(item)} className="flex h-10 w-10 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-blue-800" aria-label={`Imprimir etiqueta de ${item.name}`} title="Imprimir etiqueta"><Printer size={17} /></button>}
+                        <button type="button" onClick={() => openEdit(item)} className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600" aria-label={`Editar ${item.name}`}><Pencil size={17} /></button>
+                      </div>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5 text-xs font-bold">
                       <span className="rounded-lg bg-slate-100 px-2 py-1 text-slate-700">{meta.label}</span>
@@ -660,6 +668,8 @@ function InventarioEmpresa({ activeEmpresaId, activeEmpresa, nativeScanner }: Pi
           })}
         </div>
       )}
+
+      {printItem && <InventoryPrintDialog item={printItem} onClose={() => setPrintItem(null)} />}
 
       {formOpen && (
         <div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-950/70 p-0 backdrop-blur-sm sm:p-6">
